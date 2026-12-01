@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth/requireAuth";
 import { ensureMemorySeeded } from "@/lib/ai/memorySeed";
 import {
   createSessionSchema,
@@ -9,16 +10,17 @@ import {
 
 export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     await ensureMemorySeeded();
     const { searchParams } = new URL(req.url);
     const companyId = searchParams.get("companyId");
     const clientId = searchParams.get("clientId");
     const sessions = await prisma.chatSession.findMany({
       where: companyId
-        ? { companyId }
+        ? { userId: user.id, companyId }
         : clientId
-        ? { clientId }
-        : { companyId: null, clientId: null },
+        ? { userId: user.id, clientId }
+        : { userId: user.id, companyId: null, clientId: null },
       orderBy: [{ isPinned: "desc" }, { updatedAt: "desc" }],
       include: {
         _count: {
@@ -38,6 +40,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     await ensureMemorySeeded();
     const body: unknown = await req.json();
     const parsed = createSessionSchema.parse(body);
@@ -50,6 +53,7 @@ export async function POST(req: Request) {
 
     const session = await prisma.chatSession.create({
       data: {
+        userId: user.id,
         companyId: parsed.companyId ?? null,
         clientId: parsed.clientId ?? null,
         title: parsed.title,

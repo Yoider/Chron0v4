@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { requireAuth } from "@/lib/auth/requireAuth";
 import {
   deleteWebSource,
   listWebSources,
@@ -8,6 +9,7 @@ import {
 
 export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const q = searchParams.get("q") || undefined;
     const companyId = searchParams.get("companyId") || undefined;
@@ -15,7 +17,14 @@ export async function GET(req: Request) {
     const sessionId = searchParams.get("sessionId") || undefined;
     const tag = searchParams.get("tag") || undefined;
 
-    const sources = await listWebSources({ q, companyId, clientId, sessionId, tag });
+    const sources = await listWebSources({
+      q,
+      companyId,
+      clientId,
+      sessionId,
+      tag,
+      userId: user.id,
+    });
     return NextResponse.json({ success: true, sources });
   } catch (error) {
     console.error("GET /api/sources error:", error);

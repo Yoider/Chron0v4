@@ -18,6 +18,7 @@ export interface ListWebSourcesFilters {
   clientId?: string;
   sessionId?: string;
   tag?: string;
+  userId?: string;
 }
 
 const SOURCE_INCLUDE = {
@@ -41,6 +42,10 @@ const SOURCE_INCLUDE = {
 /** Lists saved WebSources with company/client/session context and bidirectional relations. */
 export async function listWebSources(filters: ListWebSourcesFilters = {}) {
   const where: Prisma.WebSourceWhereInput = {};
+
+  if (filters.userId) {
+    where.userId = filters.userId;
+  }
 
   if (filters.companyId) {
     where.companyId = filters.companyId;

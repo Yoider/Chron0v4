@@ -1,17 +1,19 @@
 import { NextResponse } from "next/server";
 import { ZodError } from "zod";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth/requireAuth";
 import { ensureMemorySeeded } from "@/lib/ai/memorySeed";
 import {
   slugifyMemoryKey,
   upsertMemoryFactSchema,
 } from "@/lib/networking/validation";
 
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     await ensureMemorySeeded();
     const facts = await prisma.memoryFact.findMany({
-      where: { isActive: true },
+      where: { isActive: true, userId: user.id },
       orderBy: [{ importance: "desc" }, { updatedAt: "desc" }],
     });
     return NextResponse.json({ success: true, facts });
@@ -26,6 +28,7 @@ export async function GET() {
 
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     await ensureMemorySeeded();
     const body: unknown = await req.json();
     const parsed = upsertMemoryFactSchema.parse(body);
@@ -43,6 +46,7 @@ export async function POST(req: Request) {
         source: "MANUAL",
       },
       create: {
+        userId: user.id,
         key: resolvedKey,
         category: parsed.category,
         title: parsed.title,

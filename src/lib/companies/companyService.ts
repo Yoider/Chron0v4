@@ -44,11 +44,16 @@ export interface ListCompaniesFilters {
   tier?: LeadTier;
   status?: LeadStatus;
   q?: string;
+  userId?: string;
 }
 
 /** Lists relational companies ordered by priority tier, actionable status, and recency. */
 export async function listCompanies(filters: ListCompaniesFilters = {}) {
   const where: Prisma.CompanyWhereInput = {};
+
+  if (filters.userId) {
+    where.userId = filters.userId;
+  }
 
   if (filters.tier) {
     where.tier = filters.tier;

@@ -1,10 +1,13 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth/requireAuth";
 
 // GET /api/habits: returns habits and their completion logs
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const habits = await prisma.habit.findMany({
+      where: { userId: user.id },
       orderBy: { createdAt: "desc" },
       include: {
         logs: {
@@ -27,6 +30,7 @@ export async function GET() {
 // POST /api/habits: create a new habit
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     const body = await req.json();
     const { title, description, category, icon, xpReward, color } = body;
 
@@ -39,6 +43,7 @@ export async function POST(req: Request) {
 
     const habit = await prisma.habit.create({
       data: {
+        userId: user.id,
         title: title.trim(),
         description: description?.trim() || null,
         category: category || "GENERAL",

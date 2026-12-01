@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { TaskPriority, TaskStatus } from "@prisma/client";
 import { ZodError } from "zod";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth/requireAuth";
 import { createTaskSchema, updateTaskSchema } from "@/lib/tasks/validation";
 
 const STATUS_ORDER: Record<TaskStatus, number> = {
@@ -17,9 +18,11 @@ const PRIORITY_ORDER: Record<TaskPriority, number> = {
 };
 
 // GET /api/tasks: list all project tasks ordered by status, priority, and creation time
-export async function GET() {
+export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const rawTasks = await prisma.projectTask.findMany({
+      where: { userId: user.id },
       orderBy: { createdAt: "asc" },
     });
 
@@ -45,11 +48,13 @@ export async function GET() {
 // POST /api/tasks: create a new project task
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     const body: unknown = await req.json();
     const parsed = createTaskSchema.parse(body);
 
     const task = await prisma.projectTask.create({
       data: {
+        userId: user.id,
         title: parsed.title,
         description: parsed.description ? parsed.description : null,
         priority: parsed.priority,

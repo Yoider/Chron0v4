@@ -1,13 +1,17 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAuth } from "@/lib/auth/requireAuth";
 
 // GET /api/events
 export async function GET(req: Request) {
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const month = searchParams.get("month"); // optional YYYY-MM
 
-    const where = month ? { date: { startsWith: month } } : {};
+    const where = month
+      ? { userId: user.id, date: { startsWith: month } }
+      : { userId: user.id };
 
     const events = await prisma.calendarEvent.findMany({
       where,
@@ -27,6 +31,7 @@ export async function GET(req: Request) {
 // POST /api/events
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     const body = await req.json();
     const { title, description, date, startTime, endTime, category, color } = body;
 
@@ -39,6 +44,7 @@ export async function POST(req: Request) {
 
     const event = await prisma.calendarEvent.create({
       data: {
+        userId: user.id,
         title: title.trim(),
         description: description?.trim() || null,
         date,
