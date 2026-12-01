@@ -136,7 +136,8 @@ const BLOCK_INCLUDE = {
 } as const;
 
 export async function getWeeklySchedule(
-  rawWeekStart?: string | null
+  rawWeekStart?: string | null,
+  userId?: string | null
 ): Promise<WeeklyScheduleBundle> {
   const base = rawWeekStart?.trim() || formatLocalTodayIso();
   const weekStart = getWeekStartIso(base);
@@ -144,21 +145,23 @@ export async function getWeeklySchedule(
   const weekEnd = weekDates[6];
   const prevDayIso = addDaysIso(weekStart, -1);
   const weekSet = new Set(weekDates);
+  const userFilter = userId ? { userId } : {};
 
   const [rawBlocks, rawEvents, rawReviews] = await Promise.all([
     prisma.timeBlock.findMany({
       where: {
+        ...userFilter,
         date: { in: [prevDayIso, ...weekDates] },
       },
       include: BLOCK_INCLUDE,
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
     }),
     prisma.calendarEvent.findMany({
-      where: { date: { in: weekDates } },
+      where: { ...userFilter, date: { in: weekDates } },
       orderBy: [{ date: "asc" }, { startTime: "asc" }],
     }),
     prisma.dailyReview.findMany({
-      where: { date: { in: weekDates } },
+      where: { ...userFilter, date: { in: weekDates } },
       orderBy: { date: "desc" },
     }),
   ]);
@@ -260,7 +263,10 @@ export async function getWeeklySchedule(
   };
 }
 
-export async function createTimeBlock(rawInput: unknown): Promise<TimeBlock> {
+export async function createTimeBlock(
+  rawInput: unknown,
+  userId?: string | null
+): Promise<TimeBlock> {
   const parsed = createTimeBlockSchema.parse(rawInput);
   const spansMidnight = detectSpansMidnight(parsed.startTime, parsed.endTime);
   const color =
@@ -268,6 +274,7 @@ export async function createTimeBlock(rawInput: unknown): Promise<TimeBlock> {
 
   const created = await prisma.timeBlock.create({
     data: {
+      ...(userId ? { userId } : {}),
       date: parsed.date,
       startTime: parsed.startTime,
       endTime: parsed.endTime,
@@ -728,25 +735,31 @@ export async function buildDailyCloseoutDigest(
 }
 
 export async function listDailyReviews(
-  weekStartRaw?: string | null
+  weekStartRaw?: string | null,
+  userId?: string | null
 ): Promise<DailyReview[]> {
+  const userFilter = userId ? { userId } : {};
   if (weekStartRaw?.trim()) {
     const dates = getWeekDatesIso(getWeekStartIso(weekStartRaw.trim()));
     const rows = await prisma.dailyReview.findMany({
-      where: { date: { in: dates } },
+      where: { ...userFilter, date: { in: dates } },
       orderBy: { date: "desc" },
     });
     return rows.map(serializeDailyReview);
   }
 
   const rows = await prisma.dailyReview.findMany({
+    where: userFilter,
     orderBy: { date: "desc" },
     take: 14,
   });
   return rows.map(serializeDailyReview);
 }
 
-export async function upsertDailyReview(rawInput: unknown): Promise<DailyReview> {
+export async function upsertDailyReview(
+  rawInput: unknown,
+  userId?: string | null
+): Promise<DailyReview> {
   const parsed = dailyReviewInputSchema.parse(rawInput);
   const digest = await buildDailyCloseoutDigest(parsed.date);
 

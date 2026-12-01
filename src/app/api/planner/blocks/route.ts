@@ -1,5 +1,6 @@
 import { NextResponse, connection } from "next/server";
 import { ZodError } from "zod";
+import { requireAuth } from "@/lib/auth/requireAuth";
 import { formatLocalTodayIso } from "@/components/chron0v4/dateUtils";
 import {
   confirmDraftTimeBlocks,
@@ -13,9 +14,10 @@ import {
 export async function GET(req: Request) {
   await connection();
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const weekStart = searchParams.get("weekStart") ?? formatLocalTodayIso();
-    const schedule = await getWeeklySchedule(weekStart);
+    const schedule = await getWeeklySchedule(weekStart, user.id);
     return NextResponse.json({ success: true, schedule });
   } catch (error) {
     console.error("Error fetching weekly schedule:", error);
@@ -28,6 +30,7 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     const body = (await req.json()) as Record<string, unknown>;
 
     if (body.action === "confirm_drafts") {
@@ -48,7 +51,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, discardedCount: count });
     }
 
-    const block = await createTimeBlock(body);
+    const block = await createTimeBlock(body, user.id);
     return NextResponse.json({ success: true, block }, { status: 201 });
   } catch (error) {
     if (error instanceof ZodError) {

@@ -1,5 +1,6 @@
 import { NextResponse, connection } from "next/server";
 import { ZodError } from "zod";
+import { requireAuth } from "@/lib/auth/requireAuth";
 import {
   listDailyReviews,
   upsertDailyReview,
@@ -8,9 +9,10 @@ import {
 export async function GET(req: Request) {
   await connection();
   try {
+    const user = await requireAuth(req);
     const { searchParams } = new URL(req.url);
     const weekStart = searchParams.get("weekStart");
-    const reviews = await listDailyReviews(weekStart);
+    const reviews = await listDailyReviews(weekStart, user.id);
     return NextResponse.json({ success: true, reviews });
   } catch (error) {
     console.error("Error fetching daily reviews:", error);
@@ -23,8 +25,9 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const user = await requireAuth(req);
     const body: unknown = await req.json();
-    const review = await upsertDailyReview(body);
+    const review = await upsertDailyReview(body, user.id);
     return NextResponse.json({ success: true, review }, { status: 201 });
   } catch (error) {
     if (error instanceof ZodError) {
