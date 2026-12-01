@@ -147,39 +147,61 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     setErrorMsg(null);
     setUploadingCount(files.length);
     try {
-      const formData = new FormData();
-      for (const file of files) {
+      const endpoint =
+        apiMode.mode === "client"
+          ? `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/assets`
+          : `/api/share/${apiMode.shareToken}`;
+
+      let uploadedOk = 0;
+      for (let i = 0; i < files.length; i++) {
+        const file = files[i];
+        setUploadingCount(files.length - i);
+
+        const formData = new FormData();
         formData.append("files", file);
-      }
-      if (captionInput.trim()) {
-        formData.append("caption", captionInput.trim());
+        if (captionInput.trim()) {
+          formData.append("caption", captionInput.trim());
+        }
+        if (apiMode.mode === "client") {
+          formData.append("uploadedBy", apiMode.actorName ?? "Yoider");
+        } else {
+          formData.append("blockId", block.id);
+        }
+
+        const res = await fetch(endpoint, {
+          method: "POST",
+          body: formData,
+        });
+        const rawText = await res.text();
+        let json: { success?: boolean; error?: string } = {};
+        try {
+          json = JSON.parse(rawText) as { success?: boolean; error?: string };
+        } catch {
+          throw new Error(
+            res.status === 413
+              ? `El archivo "${file.name}" supera el límite de tamaño del servidor (413).`
+              : `Error del servidor (${res.status}) al subir "${file.name}".`
+          );
+        }
+
+        if (!res.ok || !json.success) {
+          throw new Error(
+            json.error || `Error al subir "${file.name}" (${res.status})`
+          );
+        }
+        uploadedOk += 1;
       }
 
-      let endpoint = "";
-      if (apiMode.mode === "client") {
-        endpoint = `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/assets`;
-        formData.append("uploadedBy", apiMode.actorName ?? "Yoider");
-      } else {
-        endpoint = `/api/share/${apiMode.shareToken}`;
-        formData.append("blockId", block.id);
+      if (uploadedOk > 0) {
+        sound.playHabitComplete();
+        setCaptionInput("");
+        await onRefresh();
       }
-
-      const res = await fetch(endpoint, {
-        method: "POST",
-        body: formData,
-      });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "Error al subir archivos");
-      }
-
-      sound.playHabitComplete();
-      setCaptionInput("");
-      await onRefresh();
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "No se pudieron subir los archivos"
       );
+      await onRefresh();
     } finally {
       setUploadingCount(0);
       if (fileInputRef.current) {
