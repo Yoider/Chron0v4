@@ -1,0 +1,17 @@
+services:
+  chron0v4:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chron0v4-app
+    restart: unless-stopped
+    ports:
+      - "3100:3100"
+    env_file:
+      - .env
+    environment:
+      PORT: "3100"
+      HOSTNAME: "0.0.0.0"
+      MEDIA_STORAGE_DIR: "/var/data/chron0v4-media"
+    volumes:
+      - /var/data/chron0v4-media:/var/data/chron0v4-media

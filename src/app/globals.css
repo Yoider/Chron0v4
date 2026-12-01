@@ -1,0 +1,237 @@
+@import "tailwindcss";
+@source "../**/*.{js,ts,jsx,tsx}";
+
+@layer base {
+  :root {
+    --bg-main: #0c0c12;
+    --bg-surface: #14141e;
+    --bg-surface-hover: #1b1b29;
+    --bg-surface-active: #222234;
+    --border-subtle: #262436;
+    --border-accent: #6d28d9;
+    --border-highlight: #8b5cf6;
+    --purple-primary: #8b5cf6;
+    --purple-dark: #23193d;
+    --purple-light: #c4b5fd;
+  }
+
+  body {
+    background-color: var(--bg-main);
+    background-image: 
+      radial-gradient(ellipse 80% 50% at 50% -20%, rgba(124, 58, 237, 0.15), transparent),
+      linear-gradient(to right, rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+    background-size: 100% 100%, 24px 24px, 24px 24px;
+    color: #dedcee;
+    font-family: "JetBrains Mono", -apple-system, BlinkMacSystemFont, monospace;
+  }
+}
+
+/* Typography styles */
+.font-pixel {
+  font-family: "Press Start 2P", monospace;
+  letter-spacing: 0.02em;
+}
+
+.font-silk {
+  font-family: "Silkscreen", monospace;
+  letter-spacing: 0.04em;
+}
+
+.font-vt323 {
+  font-family: "VT323", monospace;
+  letter-spacing: 0.06em;
+}
+
+.font-mono {
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* Cyber-Notion Cards */
+.notion-box {
+  background-color: #14141e;
+  border: 1px solid #28263a;
+  box-shadow: 3px 3px 0px #08080d;
+  transition: all 0.15s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.notion-box:hover {
+  border-color: #3f3b5c;
+}
+
+.notion-box-purple {
+  background: linear-gradient(145deg, #18152b 0%, #12101e 100%);
+  border: 1px solid #4c337d;
+  box-shadow: 3px 3px 0px #08080d, 0 0 20px rgba(139, 92, 246, 0.12);
+}
+
+/* Cyber-Notion Buttons */
+.cyber-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: "Silkscreen", monospace;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.5rem 0.9rem;
+  background: #1c1a2c;
+  color: #dedcee;
+  border: 1px solid #3d3957;
+  box-shadow: 2px 2px 0px #06060a;
+  cursor: pointer;
+  transition: all 0.1s ease;
+  user-select: none;
+}
+
+.cyber-btn:hover {
+  background: #27243d;
+  border-color: #8b5cf6;
+  color: #ffffff;
+  transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0px #06060a;
+}
+
+.cyber-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0px #06060a;
+}
+
+.cyber-btn-accent {
+  background: #7c3aed;
+  border-color: #a78bfa;
+  color: #ffffff;
+}
+
+.cyber-btn-accent:hover {
+  background: #8b5cf6;
+  border-color: #ddd6fe;
+}
+
+.cyber-btn-red {
+  background: #991b1b;
+  border-color: #f87171;
+  color: #ffffff;
+}
+
+.cyber-btn-red:hover {
+  background: #b91c1c;
+  border-color: #fca5a5;
+}
+
+/* Pixel / RPG Tags */
+.pixel-tag {
+  font-family: "Silkscreen", monospace;
+  font-size: 0.65rem;
+  padding: 0.2rem 0.5rem;
+  border: 1px solid;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+
+/* Custom Sleek Scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0f0f17;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #2b283d;
+  border-radius: 0px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #5b3fa3;
+}
+
+/* Subtle CRT text glow effects */
+.glow-purple {
+  text-shadow: 0 0 10px rgba(168, 85, 247, 0.6);
+}
+
+.glow-red {
+  text-shadow: 0 0 10px rgba(239, 68, 68, 0.7);
+}
+
+.glow-emerald {
+  text-shadow: 0 0 10px rgba(16, 185, 129, 0.6);
+}
+
+/* Smooth fade-in animation for views */
+@keyframes fadeInView {
+  0% {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.animate-fade-in {
+  animation: fadeInView 0.2s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* RPG Inventory Grid Board Styling */
+.rpg-inventory-board {
+  position: relative;
+  transition: all 0.2s ease;
+  width: 100%;
+  background-image: 
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: calc(100% / 120) 10px;
+  background-repeat: repeat;
+}
+
+.rpg-inventory-board.is-organizing {
+  background-image: 
+    linear-gradient(to right, rgba(139, 92, 246, 0.2) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(139, 92, 246, 0.2) 1px, transparent 1px);
+  background-size: calc(100% / 120) 10px;
+  background-position: -1px -1px;
+  background-repeat: repeat;
+  outline: 2px dashed rgba(139, 92, 246, 0.5);
+  outline-offset: -2px;
+}
+
+/* Custom drag & resize elements */
+.drag-handle-active {
+  cursor: grab;
+}
+.drag-handle-active:active {
+  cursor: grabbing;
+}
+
+.item-organizing-card {
+  box-shadow: 0 0 15px rgba(124, 58, 237, 0.25), 3px 3px 0px #08080d;
+}
+
+.item-organizing-card:hover {
+  border-color: #8b5cf6 !important;
+}
+
+/* Refined Cyber-Notion surfaces for Chron_0V4 AI workspace */
+.font-chat {
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+.chron-panel {
+  background-color: #100f1b;
+  border-color: #252239;
+}
+
+.chron-card {
+  background: linear-gradient(155deg, #171427 0%, #12101d 100%);
+  border: 1px solid #2c2745;
+  box-shadow: 0 6px 20px rgba(4, 3, 10, 0.35);
+  transition: border-color 0.16s ease, transform 0.16s ease, background-color 0.16s ease;
+}
+
+.chron-card:hover {
+  border-color: #7c3aed;
+}

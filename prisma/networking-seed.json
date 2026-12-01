@@ -1,0 +1,67 @@
+{
+  "memoryFacts": [
+    {
+      "key": "profile.identity",
+      "category": "PROFILE",
+      "title": "Identidad y Disponibilidad de Yoider (Yoi)",
+      "content": "Yoider Murillo Salazar (Yoi), ubicado en Camas (Sevilla, CP 41900, España). Permiso de trabajo en vigor y disponibilidad inmediata. Contacto: yodiermurillo@gmail.com | +34 604 30 52 21 | Web CV: https://cvyoi.n0v4.es. Actualmente compagina turnos en hostelería (Taberna Quimera, Camas) con búsqueda activa de empleo tech en Sevilla y desarrollo de proyectos propios.",
+      "importance": 10
+    },
+    {
+      "key": "profile.stack",
+      "category": "PROFILE",
+      "title": "Stack Técnico y Experiencia Previa",
+      "content": "Rol: Ingeniero de Software / Desarrollador Web Full Stack enfocado en aplicaciones web y automatización con IA. Backend: C#, .NET Core, Clean Architecture, APIs RESTful, Prisma ORM. Frontend: Next.js 16 (App Router), React, Vue.js, TypeScript estricto, Tailwind CSS v4. Bases de datos: MySQL, PostgreSQL, TiDB Cloud Serverless. IA & Automatización: Google Gemini (multimodal, OCR, visión por computador, Function Calling), WhatsApp Business Meta API, agentes y arquitectura ARMS / MCP. Experiencia previa: Uno 27 S.A.S. (Backend .NET Core / Full Stack Vue.js + TypeScript) y Abai Group (Full Stack Vue.js + TypeScript).",
+      "importance": 10
+    },
+    {
+      "key": "projects.ecosystem",
+      "category": "PROJECT",
+      "title": "Ecosistema de Proyectos Personales Activos",
+      "content": "1) CHRON0V4: App personal de productividad, trazabilidad y preservación de contexto (TraceLog, Diátaxis, hábitos, calendario, Drop Mind y este módulo Networking + Chatbot). 2) Impulsar: SaaS B2B de regularización documental para despachos/abogados con Bot de WhatsApp + Gemini OCR multimodal y patrón Human-in-the-loop. 3) Tuma_Z: E-commerce de jardinería urbana / macetas artesanales y plataforma de contenidos/métricas desarrollada junto a su prima (desarrolladora técnica del SENA en Colombia). 4) QU4S4RT: Motor de automatización y arbitraje de claves digitales bajo arquitectura multiagente.",
+      "importance": 9
+    },
+    {
+      "key": "contact.jose_manuel_serrano",
+      "category": "CONTACT",
+      "title": "José Manuel Serrano García (Diputación de Sevilla / INPRO)",
+      "content": "Informático de la Diputación Provincial de Sevilla / INPRO (Sociedad Provincial de Informática de Sevilla). Conocido personalmente mientras Yoider trabajaba en Taberna Quimera (Camas). Email: Jmserrano@dipusevilla.es / Serrano@dipusevilla.es. Teléfono / WhatsApp: +34 618 91 04 46. Acciones previas: enviado correo inicial con https://cvyoi.n0v4.es y correo de seguimiento el 7 nov 2026 adjuntando 'CV Dev Yoider Murillo Salazar.pdf'. El 17 nov 2026 invitó personalmente a Yoider a InproInnova 2026.",
+      "importance": 9
+    },
+    {
+      "key": "event.inproinnova_2026",
+      "category": "EVENT",
+      "title": "Asistencia a InproInnova 2026 (18 Nov 2026)",
+      "content": "Feria de la Innovación y Nuevas Tecnologías organizada por INPRO en el Pabellón de la Navegación (Isla de la Cartuja, Sevilla) el miércoles 18 nov 2026 (+40 empresas tecnológicas, universidades US y UPO, Ontech, CTA, IECA). Yoider cambió su turno de mañana por noche en el bar, se inscribió como 'Desarrollador Full Stack (Independiente)', llevó copias físicas de su CV y coordinó llegada con José Manuel. Resultado: jornada muy productiva junto a líderes de desarrollo, directivos e informáticos; recopiló teléfonos, contactos directos (pesos pesados y responsables de RRHH) y folletos/portales.",
+      "importance": 9
+    },
+    {
+      "key": "strategy.networking_tiers",
+      "category": "STRATEGY",
+      "title": "Ventana Crítica (19–20 Nov 2026) y Clasificación por Tiers",
+      "content": "Objetivo inmediato: contactar en las primeras 24–48 horas post-feria para maximizar recuerdo y tasa de respuesta. Reglas de clasificación: TIER_1 (Pesos Pesados / Contacto Directo: líderes técnicos, directivos o RRHH con nombre y apellido -> correo personalizado referenciando encuentro en el Pabellón de la Navegación + CV). TIER_2 (Stand / Reclutamiento Activo: conversación en stand o correo directo de selección -> correo adaptado a su stack + CV). TIER_3 (Portal de Empleo / Folleto: QR o web de empleo -> registro en portal y envío de candidatura).",
+      "importance": 10
+    }
+  ],
+  "initialLead": {
+    "companyName": "Diputación de Sevilla / INPRO",
+    "contactName": "José Manuel Serrano García",
+    "contactRole": "Informático INPRO (Contacto Nexo)",
+    "email": "Jmserrano@dipusevilla.es",
+    "phone": "+34 618 91 04 46",
+    "websiteUrl": "https://inpro.dipusevilla.es",
+    "sourceEvent": "InproInnova 2026",
+    "tier": "TIER_1",
+    "status": "FOLLOW_UP",
+    "techStack": "Sector Público Tech / Ecosistema Sevilla",
+    "conversationNotes": "Contacto clave conocido en Camas (Taberna Quimera). Email secundario: Serrano@dipusevilla.es. Enviado CV web y PDF el 7 nov 2026. Invitó personalmente a Yoider a InproInnova 2026 (18 nov en el Pabellón de la Navegación). Enviar agradecimiento post-feria y compartir progreso con contactos recogidos.",
+    "emailSubject": "Gracias por la invitación a InproInnova 2026 — Yoider Murillo",
+    "emailDraft": "Hola José Manuel,\n\nMuchísimas gracias de nuevo por la invitación y por recibirme ayer en InproInnova 2026 en el Pabellón de la Navegación. Fue una jornada súper enriquecedora y pude conversar con varios equipos técnicos y responsables de selección.\n\nYa estoy organizando el seguimiento de los contactos recogidos y sigo a tu entera disposición si surge cualquier oportunidad o necesidad en INPRO o dentro del ecosistema tecnológico de Sevilla.\n\nTe dejo a mano mi CV web actualizado: https://cvyoi.n0v4.es\n\nUn fuerte abrazo,\nYoider Murillo Salazar\n+34 604 30 52 21"
+  },
+  "initialSession": {
+    "title": "InproInnova 2026 — Estrategia & Seguimiento",
+    "contextTag": "INPROINNOVA_2026",
+    "isPinned": true,
+    "welcomeMessage": "¡Buenas, Yoi! Tengo cargada tu semilla de memoria completa en **CHRON0V4**: tu perfil Full Stack (.NET Core / Next.js / TypeScript / Gemini AI), tus 4 proyectos (**CHRON0V4**, **Impulsar**, **Tuma_Z**, **QU4S4RT**), el vínculo clave con **José Manuel Serrano García (INPRO)** y la estrategia para **InproInnova 2026** dentro de la ventana crítica de 24–48 horas.\n\nYa dejé a **Diputación de Sevilla / INPRO** en tu Tracker (`TIER 1 · En seguimiento`) con un borrador listo de agradecimiento post-feria.\n\nCuéntame las empresas, tarjetas, folletos o nombres de RRHH que recogiste ayer en el Pabellón de la Navegación y los vamos clasificando automáticamente en **Tier 1 / Tier 2 / Tier 3** con sus borradores personalizados."
+  }
+}

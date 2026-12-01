@@ -1,0 +1,821 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Habit {
+  id          String     @id @default(uuid())
+  userId      String?
+  user        User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  category    String     @default("GENERAL")
+  icon        String     @default("⭐")
+  xpReward    Int        @default(15)
+  color       String     @default("#8b5cf6")
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  logs        HabitLog[]
+  timeBlocks  TimeBlock[]
+
+  @@index([userId])
+}
+
+model HabitLog {
+  id        String   @id @default(uuid())
+  habitId   String
+  habit     Habit    @relation(fields: [habitId], references: [id], onDelete: Cascade)
+  date      String
+  completed Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  @@unique([habitId, date])
+}
+
+model CalendarEvent {
+  id          String   @id @default(uuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  title       String
+  description String?
+  date        String
+  startTime   String?
+  endTime     String?
+  category    String   @default("PERSONAL")
+  color       String   @default("#a855f7")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+}
+
+model MindDrop {
+  id          String   @id @default(uuid())
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  rawInput    String   @db.Text
+  structured  String   @db.Text
+  category    String   @default("IDEA")
+  status      String   @default("INBOX")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+}
+
+enum LeadTier {
+  TIER_1
+  TIER_2
+  TIER_3
+}
+
+enum LeadStatus {
+  PENDING
+  DRAFT_READY
+  SENT
+  FOLLOW_UP
+  INTERVIEW
+  ARCHIVED
+}
+
+enum ChatRole {
+  USER
+  MODEL
+  TOOL
+}
+
+enum EmailDirection {
+  DRAFT
+  OUTBOUND
+  INBOUND
+}
+
+enum ContextNodeType {
+  OVERVIEW
+  NOTE
+  EMAIL_SENT
+  EMAIL_REPLY
+  CALL
+  MEETING
+  MILESTONE
+  AI_SUMMARY
+}
+
+enum ContextNodeSource {
+  USER
+  AI
+  SYSTEM
+}
+
+enum SourceRelationType {
+  RELATED
+  SUPPORTS
+  EXTENDS
+  CONTRADICTS
+  COMPETITOR
+  REFERENCE
+}
+
+enum MemoryCategory {
+  PROFILE
+  PROJECT
+  CONTACT
+  EVENT
+  PREFERENCE
+  GOAL
+  STRATEGY
+}
+
+enum ClientStatus {
+  PROSPECT
+  PROPOSAL_SENT
+  FREE_TRIAL
+  ACTIVE
+  PAUSED
+  CLOSED
+}
+
+enum ProposalStatus {
+  DRAFT
+  SENT
+  ACCEPTED
+  REJECTED
+}
+
+enum DeliverableStatus {
+  TODO
+  IN_PROGRESS
+  REVIEW
+  DELIVERED
+}
+
+enum DeliverableCategory {
+  REEL
+  VIDEO
+  PHOTO
+  WEB
+  AUTOMATION
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum AgentRunStatus {
+  RUNNING
+  COMPLETED
+  ERROR
+}
+
+enum ContentBlockStatus {
+  PLANNED
+  SHOOTING
+  EDITING
+  READY
+  PUBLISHED
+}
+
+enum MediaKind {
+  PHOTO
+  VIDEO
+  DOCUMENT
+}
+
+enum CollaboratorRole {
+  EDITOR
+  VIEWER
+}
+
+model CompanyLead {
+  id                String     @id @default(uuid())
+  userId            String?
+  user              User?      @relation(fields: [userId], references: [id], onDelete: SetNull)
+  companyName       String
+  contactName       String?
+  contactRole       String?
+  email             String?
+  phone             String?
+  websiteUrl        String?
+  portalUrl         String?
+  sourceEvent       String     @default("InproInnova 2026")
+  tier              LeadTier   @default(TIER_2)
+  status            LeadStatus @default(PENDING)
+  techStack         String?
+  conversationNotes String?    @db.Text
+  emailSubject      String?
+  emailDraft        String?    @db.Text
+  sentAt             DateTime?
+  nextFollowUpAt     DateTime?
+  externalThreadId   String?
+  lastGmailMessageId String?
+  lastReplyAt        DateTime?
+  lastReplySnippet   String?    @db.Text
+  gmailThreadCount   Int        @default(0)
+  createdAt          DateTime   @default(now())
+  updatedAt          DateTime   @updatedAt
+
+  @@index([tier, status])
+  @@index([companyName])
+  @@index([userId])
+}
+
+model GmailAccount {
+  id                    String    @id @default(uuid())
+  userId                String?
+  user                  User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+  email                 String    @unique
+  accessToken           String    @db.Text
+  refreshToken          String?   @db.Text
+  scope                 String?
+  tokenType             String    @default("Bearer")
+  expiresAt             DateTime?
+  lastSyncedAt          DateTime?
+  supervisorEnabled     Boolean   @default(true)
+  supervisorIntervalSec Int       @default(120)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+
+  @@index([userId])
+}
+
+model Company {
+  id             String               @id @default(uuid())
+  userId         String?
+  user           User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  name           String
+  sector         String?
+  websiteUrl     String?
+  portalUrl      String?
+  sourceEvent    String               @default("InproInnova 2026")
+  tier           LeadTier             @default(TIER_2)
+  status         LeadStatus           @default(PENDING)
+  techStack      String?
+  generalSummary String?              @db.Text
+  nextFollowUpAt DateTime?
+  legacyLeadId   String?              @unique
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  contacts       CompanyContact[]
+  emails         CompanyEmail[]
+  contextNodes   CompanyContextNode[]
+  chatSessions   ChatSession[]
+  webSources     WebSource[]
+  timeBlocks     TimeBlock[]
+
+  @@index([tier, status])
+  @@index([name])
+  @@index([userId])
+}
+
+model CompanyContact {
+  id          String         @id @default(uuid())
+  companyId   String
+  company     Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  name        String
+  role        String?
+  email       String?
+  phone       String?
+  linkedinUrl String?
+  isPrimary   Boolean        @default(false)
+  notes       String?        @db.Text
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  emails      CompanyEmail[]
+
+  @@index([companyId, isPrimary])
+  @@index([email])
+}
+
+model CompanyEmail {
+  id             String               @id @default(uuid())
+  companyId      String
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  contactId      String?
+  contact        CompanyContact?      @relation(fields: [contactId], references: [id], onDelete: SetNull)
+  direction      EmailDirection       @default(DRAFT)
+  toEmail        String?
+  fromEmail      String?
+  subject        String
+  body           String               @db.Text
+  gmailMessageId String?              @unique
+  gmailThreadId  String?
+  inReplyTo      String?
+  isRead         Boolean              @default(true)
+  sentAt         DateTime?
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  contextNodes   CompanyContextNode[]
+
+  @@index([companyId, createdAt])
+  @@index([companyId, direction, isRead])
+  @@index([gmailThreadId])
+}
+
+model CompanyContextNode {
+  id             String               @id @default(uuid())
+  companyId      String
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  parentId       String?
+  parent         CompanyContextNode?  @relation("ContextTreeBranch", fields: [parentId], references: [id], onDelete: SetNull)
+  children       CompanyContextNode[] @relation("ContextTreeBranch")
+  relatedEmailId String?
+  relatedEmail   CompanyEmail?        @relation(fields: [relatedEmailId], references: [id], onDelete: SetNull)
+  occurredAt     DateTime             @default(now())
+  nodeType       ContextNodeType      @default(NOTE)
+  title          String
+  description    String               @db.Text
+  source         ContextNodeSource    @default(USER)
+  createdAt      DateTime             @default(now())
+  updatedAt      DateTime             @updatedAt
+  webSources     WebSource[]
+
+  @@index([companyId, occurredAt])
+  @@index([parentId])
+}
+
+model ChatSession {
+  id               String        @id @default(uuid())
+  userId           String?
+  user             User?         @relation(fields: [userId], references: [id], onDelete: SetNull)
+  companyId        String?
+  company          Company?      @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  clientId         String?
+  client           Client?       @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  title            String
+  contextTag       String        @default("NETWORKING")
+  isPinned         Boolean       @default(false)
+  webSearchEnabled Boolean       @default(false)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  messages         ChatMessage[]
+  webSources       WebSource[]
+
+  @@index([companyId, updatedAt])
+  @@index([clientId, updatedAt])
+  @@index([userId])
+}
+
+model ChatMessage {
+  id            String      @id @default(uuid())
+  sessionId     String
+  session       ChatSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  role          ChatRole
+  content       String      @db.Text
+  toolCallsJson String?     @db.Text
+  citationsJson String?     @db.Text
+  createdAt     DateTime    @default(now())
+
+  @@index([sessionId, createdAt])
+}
+
+model WebSource {
+  id            String              @id @default(uuid())
+  userId        String?
+  user          User?               @relation(fields: [userId], references: [id], onDelete: SetNull)
+  url           String              @unique
+  domain        String
+  title         String
+  summary       String?             @db.Text
+  excerpt       String?             @db.Text
+  tags          String?
+  sourceQuery   String?
+  createdBy     ContextNodeSource   @default(AI)
+  companyId     String?
+  company       Company?            @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  clientId      String?
+  client        Client?             @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  sessionId     String?
+  session       ChatSession?        @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  contextNodeId String?
+  contextNode   CompanyContextNode? @relation(fields: [contextNodeId], references: [id], onDelete: SetNull)
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  outgoingLinks WebSourceRelation[] @relation("SourceFrom")
+  incomingLinks WebSourceRelation[] @relation("SourceTo")
+
+  @@index([companyId, updatedAt])
+  @@index([clientId, updatedAt])
+  @@index([sessionId, updatedAt])
+  @@index([domain])
+  @@index([userId])
+}
+
+model WebSourceRelation {
+  id           String             @id @default(uuid())
+  fromSourceId String
+  fromSource   WebSource          @relation("SourceFrom", fields: [fromSourceId], references: [id], onDelete: Cascade)
+  toSourceId   String
+  toSource     WebSource          @relation("SourceTo", fields: [toSourceId], references: [id], onDelete: Cascade)
+  relationType SourceRelationType @default(RELATED)
+  note         String?            @db.Text
+  createdAt    DateTime           @default(now())
+
+  @@unique([fromSourceId, toSourceId, relationType])
+  @@index([fromSourceId])
+  @@index([toSourceId])
+}
+
+model MemoryFact {
+  id         String         @id @default(uuid())
+  userId     String?
+  user       User?          @relation(fields: [userId], references: [id], onDelete: SetNull)
+  key        String         @unique
+  category   MemoryCategory @default(PROFILE)
+  title      String
+  content    String         @db.Text
+  importance Int            @default(5)
+  isActive   Boolean        @default(true)
+  source     String         @default("SEED")
+  createdAt  DateTime       @default(now())
+  updatedAt  DateTime       @updatedAt
+
+  @@index([isActive, importance])
+  @@index([userId])
+}
+
+enum TaskPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum TaskCategory {
+  CONFIG
+  NETWORKING
+  IA
+  CALIDAD
+  UX
+  GENERAL
+}
+
+model ProjectTask {
+  id          String       @id @default(uuid())
+  userId      String?
+  user        User?        @relation(fields: [userId], references: [id], onDelete: SetNull)
+  seedKey     String?      @unique
+  title       String
+  description String?      @db.Text
+  priority    TaskPriority @default(MEDIUM)
+  status      TaskStatus   @default(TODO)
+  category    TaskCategory @default(GENERAL)
+  dueDate     String?
+  completedAt DateTime?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  timeBlocks  TimeBlock[]
+
+  @@index([status, priority])
+  @@index([userId])
+}
+
+
+// Enum for client sharing access level between registered users
+enum ClientAccessRole {
+  OWNER   // created the client
+  EDITOR  // can edit everything
+  VIEWER  // read-only access
+}
+
+model ClientUserAccess {
+  id        String          @id @default(uuid())
+  clientId  String
+  client    Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  userId    String
+  user      User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      ClientAccessRole @default(EDITOR)
+  createdAt DateTime        @default(now())
+
+  @@unique([clientId, userId])
+  @@index([userId])
+  @@index([clientId])
+}
+
+model Client {
+  id              String               @id @default(uuid())
+  seedKey         String?              @unique
+  // Owner: the user who created this client (nullable for migration; filled by seed)
+  ownerId         String?
+  owner           User?                @relation("ClientOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  name            String
+  businessType    String?
+  status          ClientStatus         @default(PROSPECT)
+  contactName     String?
+  contactRole     String?
+  whatsapp        String?
+  email           String?
+  instagramUrl    String?
+  websiteDemoUrl  String?
+  websiteProdUrl  String?
+  googleMapsUrl   String?
+  monthlyFeeEur   Float                @default(0)
+  currency        String               @default("EUR")
+  nextBillingDate DateTime?
+  trialEndsAt     DateTime?
+  generalSummary  String?              @db.Text
+  accessNotes     String?              @db.Text
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  proposals       ClientProposal[]
+  deliverables    ClientDeliverable[]
+  payments        ClientPayment[]
+  timelineNodes   ClientTimelineNode[]
+  chatSessions    ChatSession[]
+  webSources      WebSource[]
+  timeBlocks      TimeBlock[]
+  contentBlocks   ContentBlock[]
+  contentAssets   ContentAsset[]
+  shareAccesses   ClientShareAccess[]
+  // Registered user access (multi-user sharing between team members)
+  userAccesses    ClientUserAccess[]
+
+  @@index([status, updatedAt])
+  @@index([name])
+  @@index([ownerId])
+}
+
+model ClientProposal {
+  id              String         @id @default(uuid())
+  clientId        String
+  client          Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  version         Int            @default(1)
+  title           String
+  status          ProposalStatus @default(DRAFT)
+  trialSummary    String?        @db.Text
+  webSetupSummary String?        @db.Text
+  plansJson       String         @db.Text
+  whatsappMessage String?        @db.Text
+  notes           String?        @db.Text
+  pdfConfigJson   String?        @db.Text
+  validUntil      DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([clientId, version])
+}
+
+model ClientDeliverable {
+  id             String              @id @default(uuid())
+  clientId       String
+  client         Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contentBlockId String?
+  contentBlock   ContentBlock?       @relation(fields: [contentBlockId], references: [id], onDelete: SetNull)
+  title          String
+  category       DeliverableCategory @default(OTHER)
+  status         DeliverableStatus   @default(TODO)
+  dueDate        DateTime?
+  notes          String?             @db.Text
+  assetUrl       String?
+  completedAt    DateTime?
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([clientId, status])
+  @@index([dueDate])
+  @@index([contentBlockId])
+}
+
+model ContentBlock {
+  id           String              @id @default(uuid())
+  clientId     String
+  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title        String
+  startDate    String
+  endDate      String
+  color        String              @default("#8b5cf6")
+  status       ContentBlockStatus  @default(PLANNED)
+  notes        String?             @db.Text
+  createdBy    String              @default("Yoider")
+  assets       ContentAsset[]
+  deliverables ClientDeliverable[]
+  createdAt    DateTime            @default(now())
+  updatedAt    DateTime            @updatedAt
+
+  @@index([clientId, startDate, endDate])
+}
+
+model ContentAsset {
+  id             String       @id @default(uuid())
+  contentBlockId String
+  contentBlock   ContentBlock @relation(fields: [contentBlockId], references: [id], onDelete: Cascade)
+  clientId       String
+  client         Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  fileName       String
+  mimeType       String
+  mediaKind      MediaKind    @default(PHOTO)
+  sizeBytes      Int
+  storagePath    String
+  uploadedBy     String       @default("Yoider")
+  caption        String?
+  createdAt      DateTime     @default(now())
+
+  @@index([contentBlockId, createdAt])
+  @@index([clientId])
+}
+
+model ClientShareAccess {
+  id               String           @id @default(uuid())
+  clientId         String
+  client           Client           @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  shareToken       String           @unique
+  collaboratorName String
+  role             CollaboratorRole @default(EDITOR)
+  pinHash          String?
+  showPricing      Boolean          @default(false)
+  isActive         Boolean          @default(true)
+  lastAccessedAt   DateTime?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  @@index([clientId, isActive])
+}
+
+model ClientPayment {
+  id        String        @id @default(uuid())
+  clientId  String
+  client    Client        @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  concept   String
+  amountEur Float
+  status    PaymentStatus @default(PENDING)
+  dueDate   DateTime?
+  paidAt    DateTime?
+  method    String?
+  notes     String?       @db.Text
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  @@index([clientId, status])
+  @@index([dueDate])
+}
+
+model ClientTimelineNode {
+  id          String               @id @default(uuid())
+  clientId    String
+  client      Client               @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  parentId    String?
+  parent      ClientTimelineNode?  @relation("ClientTreeBranch", fields: [parentId], references: [id], onDelete: SetNull)
+  children    ClientTimelineNode[] @relation("ClientTreeBranch")
+  occurredAt  DateTime             @default(now())
+  nodeType    ContextNodeType      @default(NOTE)
+  title       String
+  description String               @db.Text
+  source      ContextNodeSource    @default(USER)
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  @@index([clientId, occurredAt])
+  @@index([parentId])
+}
+
+model AgentExecutionLog {
+  id               String         @id @default(uuid())
+  sessionId        String?
+  parentRunId      String?
+  agentId          String
+  delegatedFrom    String?
+  targetDepartment String?
+  status           AgentRunStatus @default(RUNNING)
+  triggerSummary   String         @db.Text
+  toolsUsedJson    String?        @db.Text
+  errorMessage     String?        @db.Text
+  durationMs       Int?
+  startedAt        DateTime       @default(now())
+  finishedAt       DateTime?
+
+  @@index([startedAt])
+  @@index([agentId, startedAt])
+  @@index([parentRunId])
+}
+
+enum TimeBlockCategory {
+  WORK
+  PROJECT
+  CLIENT
+  CAREER
+  HABIT
+  REST
+  PERSONAL
+}
+
+enum TimeBlockStatus {
+  DRAFT
+  PLANNED
+  IN_PROGRESS
+  COMPLETED
+  SKIPPED
+}
+
+model TimeBlock {
+  id            String            @id @default(uuid())
+  userId        String?
+  user          User?             @relation(fields: [userId], references: [id], onDelete: SetNull)
+  date          String
+  startTime     String
+  endTime       String
+  spansMidnight Boolean           @default(false)
+  title         String
+  notes         String?           @db.Text
+  category      TimeBlockCategory @default(PROJECT)
+  status        TimeBlockStatus   @default(PLANNED)
+  color         String            @default("#8b5cf6")
+  projectLabel  String?
+  source        ContextNodeSource @default(USER)
+  taskId        String?
+  task          ProjectTask?      @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  habitId       String?
+  habit         Habit?            @relation(fields: [habitId], references: [id], onDelete: SetNull)
+  clientId      String?
+  client        Client?           @relation(fields: [clientId], references: [id], onDelete: SetNull)
+  companyId     String?
+  company       Company?          @relation(fields: [companyId], references: [id], onDelete: SetNull)
+  createdAt     DateTime          @default(now())
+  updatedAt     DateTime          @updatedAt
+
+  @@index([date, startTime])
+  @@index([status, date])
+  @@index([userId])
+}
+
+enum UserRole {
+  ADMIN
+  USER
+  VIEWER
+}
+
+model User {
+  id             String             @id @default(uuid())
+  email          String             @unique
+  passwordHash   String
+  name           String
+  role           UserRole           @default(ADMIN)
+  isActive       Boolean            @default(true)
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+  sessions       UserSession[]
+  ownedClients   Client[]           @relation("ClientOwner")
+  clientAccesses ClientUserAccess[]
+  habits         Habit[]
+  calendarEvents CalendarEvent[]
+  mindDrops      MindDrop[]
+  companyLeads   CompanyLead[]
+  gmailAccounts  GmailAccount[]
+  companies      Company[]
+  chatSessions   ChatSession[]
+  webSources     WebSource[]
+  memoryFacts    MemoryFact[]
+  projectTasks   ProjectTask[]
+  timeBlocks     TimeBlock[]
+  dailyReviews   DailyReview[]
+
+  @@index([email])
+}
+
+model UserSession {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  token     String   @unique @default(cuid())
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  userAgent String?
+  ipAddress String?
+
+  @@index([token])
+  @@index([userId])
+}
+
+model DailyReview {
+  id                 String   @id @default(uuid())
+  userId             String?
+  user               User?    @relation(fields: [userId], references: [id], onDelete: SetNull)
+  date               String   @unique
+  summary            String   @db.Text
+  winsJson           String?  @db.Text
+  pendingJson        String?  @db.Text
+  nextFocus          String?  @db.Text
+  habitsCompleted    Int      @default(0)
+  habitsTotal        Int      @default(0)
+  tasksCompleted     Int      @default(0)
+  blocksCompleted    Int      @default(0)
+  blocksPlanned      Int      @default(0)
+  energyScore        Int?
+  conversationDigest String?  @db.Text
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([date])
+  @@index([userId])
+}
