@@ -4,22 +4,28 @@ import {
   verifySignedSessionCookie,
 } from "@/lib/auth/sessionCookie";
 
-function isPublicPath(pathname: string): boolean {
+function isPublicPath(pathname: string, searchParams: URLSearchParams): boolean {
   if (pathname === "/login" || pathname.startsWith("/login/")) return true;
   if (pathname.startsWith("/share/")) return true;
   if (pathname === "/api/auth/login" || pathname === "/api/auth/logout") {
     return true;
   }
   if (pathname.startsWith("/api/share/")) return true;
+  if (
+    (pathname.startsWith("/studio/") || pathname.startsWith("/api/studio/")) &&
+    Boolean(searchParams.get("shareToken")?.trim())
+  ) {
+    return true;
+  }
   // Note: /api/media/[assetId] validates either shareToken+PIN or c0v4_session internally
   if (pathname.startsWith("/api/media/")) return true;
   return false;
 }
 
 export async function proxy(request: NextRequest) {
-  const { pathname, search } = request.nextUrl;
+  const { pathname, search, searchParams } = request.nextUrl;
 
-  if (isPublicPath(pathname)) {
+  if (isPublicPath(pathname, searchParams)) {
     return NextResponse.next();
   }
 

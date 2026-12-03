@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth/requireAuth";
-import { requireClientAccess } from "@/lib/clients/clientAccess";
+import { resolveStudioAccess } from "@/lib/studio/studioAccess";
 import { serializeBlock } from "@/lib/clients/contentService";
 import {
   createDefaultComposition,
@@ -54,7 +53,6 @@ function defaultBrandboardForClient(clientId: string): StudioBrandboardDto {
 export async function GET(req: NextRequest, context: RouteContext) {
   try {
     await connection();
-    const user = await requireAuth(req);
     const { blockId } = await context.params;
 
     const block = await prisma.contentBlock.findUnique({
@@ -74,7 +72,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
       );
     }
 
-    await requireClientAccess(user, block.clientId, "READ");
+    const access = await resolveStudioAccess(req, block.clientId, "READ");
 
     const dbBrandboard = await prisma.clientBrandboard.findUnique({
       where: { clientId: block.clientId },
@@ -116,7 +114,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
           aspectRatio: initialComp.meta.aspectRatio,
           fps: initialComp.meta.fps,
           compositionJson: JSON.stringify(initialComp),
-          createdBy: user.name,
+          createdBy: access.actorName,
         },
       });
     }
@@ -175,7 +173,6 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
 export async function PATCH(req: NextRequest, context: RouteContext) {
   try {
-    const user = await requireAuth(req);
     const { blockId } = await context.params;
 
     const block = await prisma.contentBlock.findUnique({
@@ -189,7 +186,7 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       );
     }
 
-    await requireClientAccess(user, block.clientId, "WRITE");
+    await resolveStudioAccess(req, block.clientId, "WRITE");
     const body = patchStudioSchema.parse(await req.json());
 
     let updatedProject = null;

@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth/requireAuth";
-import { requireClientAccess } from "@/lib/clients/clientAccess";
+import { resolveStudioAccess } from "@/lib/studio/studioAccess";
 import { studioCompositionSchema } from "@/lib/studio/compositionTypes";
 import { renderCompositionWithFfmpeg } from "@/lib/studio/ffmpegRenderer";
 
@@ -17,7 +16,6 @@ const exportSchema = z.object({
 
 export async function POST(req: NextRequest, context: RouteContext) {
   try {
-    const user = await requireAuth(req);
     const { blockId } = await context.params;
     const body = exportSchema.parse(await req.json());
 
@@ -32,7 +30,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       );
     }
 
-    await requireClientAccess(user, block.clientId, "WRITE");
+    const access = await resolveStudioAccess(req, block.clientId, "WRITE");
 
     // Save latest composition first
     await prisma.videoProject.updateMany({
@@ -48,7 +46,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       clientId: block.clientId,
       blockId: block.id,
       projectId: body.projectId,
-      actorName: user.name,
+      actorName: access.actorName,
       composition: body.composition,
     });
 

@@ -241,7 +241,8 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
       ? formatShortDateEs(block.startDate)
       : `${formatShortDateEs(block.startDate)} – ${formatShortDateEs(block.endDate)}`;
 
-  const canManageFolders = !readOnly && apiMode.mode === "client";
+  const canManageFolders = !readOnly;
+  const canOpenStudio = !readOnly;
 
   const handleSelectFolder = (folderId: string | null) => {
     sound.playClick();
@@ -260,11 +261,14 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
   };
 
   const handleOpenStudio = (assetId?: string) => {
-    if (apiMode.mode !== "client") return;
+    if (!canOpenStudio) return;
     sound.playClick();
     onClose();
-    const query = assetId ? `?asset=${encodeURIComponent(assetId)}` : "";
-    router.push(`/studio/${block.id}${query}`);
+    const params = new URLSearchParams();
+    if (assetId) params.set("asset", assetId);
+    if (apiMode.mode === "share") params.set("shareToken", apiMode.shareToken);
+    const qs = params.toString();
+    router.push(`/studio/${block.id}${qs ? `?${qs}` : ""}`);
   };
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
@@ -375,17 +379,29 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     setSavingFolder(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/folders`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: newFolderName.trim(),
-            parentId: effectiveActiveFolderId,
-          }),
-        }
-      );
+      const res =
+        apiMode.mode === "client"
+          ? await fetch(
+              `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/folders`,
+              {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  name: newFolderName.trim(),
+                  parentId: effectiveActiveFolderId,
+                }),
+              }
+            )
+          : await fetch(`/api/share/${apiMode.shareToken}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "create_folder",
+                blockId: block.id,
+                name: newFolderName.trim(),
+                parentId: effectiveActiveFolderId,
+              }),
+            });
       const json = (await res.json()) as {
         success?: boolean;
         data?: ContentFolder;
@@ -416,14 +432,26 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     setSavingFolder(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/folders`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ id: folderId, name: renameFolderName.trim() }),
-        }
-      );
+      const res =
+        apiMode.mode === "client"
+          ? await fetch(
+              `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/folders`,
+              {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ id: folderId, name: renameFolderName.trim() }),
+              }
+            )
+          : await fetch(`/api/share/${apiMode.shareToken}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "rename_folder",
+                blockId: block.id,
+                id: folderId,
+                name: renameFolderName.trim(),
+              }),
+            });
       const json = await res.json();
       if (!res.ok || !json.success) {
         throw new Error(json.error || "No se pudo renombrar la subcarpeta");
@@ -451,12 +479,15 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     setSavingFolder(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/folders?folderId=${encodeURIComponent(
-          folder.id
-        )}`,
-        { method: "DELETE" }
-      );
+      const endpoint =
+        apiMode.mode === "client"
+          ? `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/folders?folderId=${encodeURIComponent(
+              folder.id
+            )}`
+          : `/api/share/${apiMode.shareToken}?blockId=${encodeURIComponent(
+              block.id
+            )}&folderId=${encodeURIComponent(folder.id)}`;
+      const res = await fetch(endpoint, { method: "DELETE" });
       const json = await res.json();
       if (!res.ok || !json.success) {
         throw new Error(json.error || "No se pudo eliminar la subcarpeta");
@@ -478,17 +509,29 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     setMovingBusy(true);
     setErrorMsg(null);
     try {
-      const res = await fetch(
-        `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/assets`,
-        {
-          method: "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            assetId: movingAsset.id,
-            folderId: movingTargetFolderId,
-          }),
-        }
-      );
+      const res =
+        apiMode.mode === "client"
+          ? await fetch(
+              `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/assets`,
+              {
+                method: "PATCH",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  assetId: movingAsset.id,
+                  folderId: movingTargetFolderId,
+                }),
+              }
+            )
+          : await fetch(`/api/share/${apiMode.shareToken}`, {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "move_asset",
+                blockId: block.id,
+                assetId: movingAsset.id,
+                folderId: movingTargetFolderId,
+              }),
+            });
       const json = await res.json();
       if (!res.ok || !json.success) {
         throw new Error(json.error || "No se pudo mover el archivo");
@@ -722,7 +765,7 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
           <aside className="lg:col-span-3 bg-[#1d1a23] rounded-[10px] p-4 flex flex-col justify-between gap-4 border border-[#4a454d] shadow-xl min-h-0 overflow-hidden">
             <div className="flex flex-col gap-4 min-h-0 flex-1 overflow-hidden">
               {/* Primary CTA: Editar en Studio */}
-              {apiMode.mode === "client" && (
+              {canOpenStudio && (
                 <button
                   type="button"
                   onClick={() => handleOpenStudio()}
@@ -1198,7 +1241,7 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                             </strong>
                           </span>
 
-                          {apiMode.mode === "client" && (
+                          {canOpenStudio && (
                             <button
                               type="button"
                               onClick={() => handleOpenStudio(asset.id)}
@@ -1216,7 +1259,7 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                           onClick={(e) => e.stopPropagation()}
                           className="absolute right-2.5 top-12 w-48 bg-[#2c2832] rounded-[8px] border border-[#4a454d] shadow-2xl z-30 py-1"
                         >
-                          {apiMode.mode === "client" && (
+                          {canOpenStudio && (
                             <button
                               type="button"
                               onClick={() => handleOpenStudio(asset.id)}
@@ -1383,7 +1426,7 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                {apiMode.mode === "client" && (
+                {canOpenStudio && (
                   <button
                     type="button"
                     onClick={() => handleOpenStudio(previewAsset.id)}

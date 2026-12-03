@@ -22,6 +22,7 @@ import { StudioBrandboardDashboard } from "./StudioBrandboardDashboard";
 interface StudioWorkspaceProps {
   blockId: string;
   initialAssetId?: string | null;
+  shareToken?: string | null;
 }
 
 interface StudioLoadPayload {
@@ -44,8 +45,19 @@ interface StudioLoadPayload {
 export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   blockId,
   initialAssetId,
+  shareToken = null,
 }) => {
   const router = useRouter();
+  const studioQuery = shareToken
+    ? `?shareToken=${encodeURIComponent(shareToken)}`
+    : "";
+  const buildMediaSrc = (assetId: string) =>
+    shareToken
+      ? `/api/media/${assetId}?shareToken=${encodeURIComponent(shareToken)}`
+      : `/api/media/${assetId}`;
+  const returnHref = shareToken
+    ? `/share/${encodeURIComponent(shareToken)}`
+    : "/";
 
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -74,7 +86,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   useEffect(() => {
     let active = true;
-    fetch(`/api/studio/${blockId}`)
+    fetch(`/api/studio/${blockId}${studioQuery}`)
       .then((r) => r.json())
       .then((json: { success?: boolean; error?: string; data?: StudioLoadPayload }) => {
         if (!active) return;
@@ -106,7 +118,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     return () => {
       active = false;
     };
-  }, [blockId, initialAssetId]);
+  }, [blockId, initialAssetId, studioQuery]);
 
   const totalDuration = useMemo(
     () => (composition ? getCompositionDuration(composition) : 10),
@@ -149,7 +161,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       setSyncState("saving");
       if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
       saveTimerRef.current = setTimeout(() => {
-        void fetch(`/api/studio/${blockId}`, {
+        void fetch(`/api/studio/${blockId}${studioQuery}`, {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
@@ -163,7 +175,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         });
       }, 650);
     },
-    [blockId, data]
+    [blockId, data, studioQuery]
   );
 
   const commitComposition = useCallback(
@@ -304,7 +316,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         </p>
         <button
           type="button"
-          onClick={() => router.push("/")}
+          onClick={() => router.push(returnHref)}
           className="px-4 py-2 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase cursor-pointer"
         >
           Volver a Chron_0V4
@@ -320,7 +332,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => router.push("/")}
+            onClick={() => router.push(returnHref)}
             className="flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#211e27] border border-[#4a454d] stitch-headline-sm text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec] transition-colors whitespace-nowrap cursor-pointer"
           >
             <span>← Volver a carpeta</span>
@@ -491,6 +503,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           clientName={data.client.name}
           blockId={blockId}
           projectId={data.project.id}
+          shareToken={shareToken}
           composition={composition}
           brandboard={data.brandboard}
           assets={data.block.assets}
@@ -498,7 +511,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           ffmpegAvailable={data.ffmpegAvailable}
           onBackToEditor={() => setActiveScreen("editor")}
           onSaveBrandboard={async (nextBoard) => {
-            const res = await fetch(`/api/studio/${blockId}`, {
+            const res = await fetch(`/api/studio/${blockId}${studioQuery}`, {
               method: "PATCH",
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ brandboard: nextBoard }),
@@ -597,7 +610,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                           ) : (
                             // eslint-disable-next-line @next/next/no-img-element
                             <img
-                              src={`/api/media/${asset.id}`}
+                              src={buildMediaSrc(asset.id)}
                               alt={asset.fileName}
                               className="w-full h-full object-cover"
                             />
@@ -848,6 +861,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               totalDuration={totalDuration}
               viewMode={viewMode}
               watermarkAssetId={data.brandboard.watermarkAssetId}
+              shareToken={shareToken}
               onTogglePlay={() => setIsPlaying((p) => !p)}
               onSeek={(sec) => {
                 setIsPlaying(false);
@@ -914,6 +928,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           <StudioAiCopilot
             blockId={blockId}
             projectId={data.project.id}
+            shareToken={shareToken}
             composition={composition}
             canUndo={undoStack.length > 0}
             onUndo={handleUndo}

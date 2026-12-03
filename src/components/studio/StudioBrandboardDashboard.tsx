@@ -14,6 +14,7 @@ interface StudioBrandboardDashboardProps {
   clientName: string;
   blockId: string;
   projectId: string;
+  shareToken?: string | null;
   composition: StudioComposition;
   brandboard: StudioBrandboardDto;
   assets: ContentAsset[];
@@ -42,6 +43,7 @@ export const StudioBrandboardDashboard: React.FC<
   clientName,
   blockId,
   projectId,
+  shareToken = null,
   composition,
   brandboard,
   assets,
@@ -86,7 +88,10 @@ export const StudioBrandboardDashboard: React.FC<
     setExporting(true);
     setStatusMsg(null);
     try {
-      const res = await fetch(`/api/studio/${blockId}/export`, {
+      const studioQuery = shareToken
+        ? `?shareToken=${encodeURIComponent(shareToken)}`
+        : "";
+      const res = await fetch(`/api/studio/${blockId}/export${studioQuery}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ projectId, composition }),
@@ -473,7 +478,13 @@ export const StudioBrandboardDashboard: React.FC<
                       </span>
                     </div>
                     <a
-                      href={`/api/media/${exp.id}?download=1`}
+                      href={
+                        shareToken
+                          ? `/api/media/${exp.id}?download=1&shareToken=${encodeURIComponent(
+                              shareToken
+                            )}`
+                          : `/api/media/${exp.id}?download=1`
+                      }
                       download={exp.fileName}
                       className="px-2.5 py-1 rounded-[4px] bg-[#1b082d] border border-[#4a454d] text-[#d7bdec] stitch-label-micro uppercase shrink-0"
                     >

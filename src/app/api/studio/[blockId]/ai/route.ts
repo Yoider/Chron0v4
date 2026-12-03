@@ -9,8 +9,7 @@ import {
 } from "@google/genai";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
-import { requireAuth } from "@/lib/auth/requireAuth";
-import { requireClientAccess } from "@/lib/clients/clientAccess";
+import { resolveStudioAccess } from "@/lib/studio/studioAccess";
 import { serializeBlock } from "@/lib/clients/contentService";
 import {
   applyStudioOperation,
@@ -204,7 +203,6 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
 
 export async function POST(req: NextRequest, context: RouteContext) {
   try {
-    const user = await requireAuth(req);
     const { blockId } = await context.params;
     const body = requestSchema.parse(await req.json());
 
@@ -223,7 +221,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       );
     }
 
-    await requireClientAccess(user, block.clientId, "WRITE");
+    await resolveStudioAccess(req, block.clientId, "WRITE");
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {

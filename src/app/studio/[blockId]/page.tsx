@@ -3,18 +3,19 @@ import { StudioWorkspace } from "@/components/studio/StudioWorkspace";
 
 interface StudioPageProps {
   params: Promise<{ blockId: string }>;
-  searchParams: Promise<{ asset?: string }>;
+  searchParams: Promise<{ asset?: string; shareToken?: string }>;
 }
 
 async function StudioBlockContent({ params, searchParams }: StudioPageProps) {
   const { blockId } = await params;
-  const { asset } = await searchParams;
+  const { asset, shareToken } = await searchParams;
 
   return (
     <StudioWorkspace
       key={blockId}
       blockId={blockId}
       initialAssetId={asset ?? null}
+      shareToken={shareToken ?? null}
     />
   );
 }

@@ -15,6 +15,7 @@ interface StudioPreviewPlayerProps {
   totalDuration: number;
   viewMode: "preview" | "code";
   watermarkAssetId?: string | null;
+  shareToken?: string | null;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
   onApplyCodeComposition: (next: StudioComposition) => void;
@@ -38,10 +39,15 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   totalDuration,
   viewMode,
   watermarkAssetId,
+  shareToken = null,
   onTogglePlay,
   onSeek,
   onApplyCodeComposition,
 }) => {
+  const mediaSrc = (assetId: string) =>
+    shareToken
+      ? `/api/media/${assetId}?shareToken=${encodeURIComponent(shareToken)}`
+      : `/api/media/${assetId}`;
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [codeText, setCodeText] = useState("");
   const [codeDirty, setCodeDirty] = useState(false);
@@ -206,7 +212,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 <video
                   ref={videoRef}
                   key={activeBaseClip.assetId}
-                  src={`/api/media/${activeBaseClip.assetId}`}
+                  src={mediaSrc(activeBaseClip.assetId)}
                   playsInline
                   muted={v1Track?.muted || activeBaseClip.volume === 0}
                   style={{ filter: getCssFilterForClip(activeBaseClip) }}
@@ -215,7 +221,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={`/api/media/${activeBaseClip.assetId}`}
+                  src={mediaSrc(activeBaseClip.assetId)}
                   alt={activeBaseClip.label}
                   style={{ filter: getCssFilterForClip(activeBaseClip) }}
                   className="w-full h-full object-cover"
@@ -240,7 +246,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   key={ov.id}
-                  src={`/api/media/${ov.assetId}`}
+                  src={mediaSrc(ov.assetId)}
                   alt={ov.label}
                   style={{ filter: getCssFilterForClip(ov) }}
                   className="absolute bottom-20 right-4 w-24 h-24 object-cover rounded-[6px] border border-[#d7bdec]/50 shadow-lg pointer-events-none"
@@ -252,7 +258,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
             {watermarkAssetId && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={`/api/media/${watermarkAssetId}`}
+                src={mediaSrc(watermarkAssetId)}
                 alt="Watermark"
                 className="absolute top-3 right-3 w-10 h-10 object-contain opacity-75 pointer-events-none"
               />

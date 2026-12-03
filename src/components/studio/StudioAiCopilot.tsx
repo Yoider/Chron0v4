@@ -19,6 +19,7 @@ export interface StudioChatMessage {
 interface StudioAiCopilotProps {
   blockId: string;
   projectId: string;
+  shareToken?: string | null;
   composition: StudioComposition;
   canUndo: boolean;
   onUndo: () => void;
@@ -38,6 +39,7 @@ const QUICK_PROMPTS = [
 export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   blockId,
   projectId,
+  shareToken = null,
   composition,
   canUndo,
   onUndo,
@@ -74,7 +76,10 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     setLoading(true);
 
     try {
-      const res = await fetch(`/api/studio/${blockId}/ai`, {
+      const studioQuery = shareToken
+        ? `?shareToken=${encodeURIComponent(shareToken)}`
+        : "";
+      const res = await fetch(`/api/studio/${blockId}/ai${studioQuery}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
