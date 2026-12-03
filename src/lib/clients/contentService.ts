@@ -20,6 +20,10 @@ import {
   deleteMediaFile,
   saveMediaBuffer,
 } from "./mediaStorage";
+import {
+  deleteAssetThumbnails,
+  warmAssetThumbnails,
+} from "./thumbnailService";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const ISO_MONTH_RE = /^\d{4}-\d{2}$/;
@@ -435,6 +439,11 @@ export async function uploadAssetsToBlock(params: {
           caption: params.caption?.trim() || null,
         },
       });
+      warmAssetThumbnails({
+        id: row.id,
+        storagePath: savedFile.storagePath,
+        mediaKind: savedFile.mediaKind,
+      });
       createdAssets.push(serializeAsset(row));
     } catch (dbErr) {
       await deleteMediaFile(savedFile.storagePath);
@@ -636,6 +645,7 @@ export async function deleteContentAsset(
 
   await prisma.contentAsset.delete({ where: { id: existing.id } });
   await deleteMediaFile(existing.storagePath);
+  await deleteAssetThumbnails(existing.id);
 }
 
 export async function listShareAccesses(

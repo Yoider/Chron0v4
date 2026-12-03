@@ -321,3 +321,29 @@
   font-family: "Inter", sans-serif;
   color: #e7e0ed;
 }
+
+/* Stitch-matched compact typography scale scoped exclusively to Video Studio */
+.studio-compact .stitch-headline-sm {
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.studio-compact .stitch-data-mono {
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.studio-compact .stitch-body-md {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.studio-compact .stitch-body-sm {
+  font-size: 11px;
+  line-height: 15px;
+}
+
+.studio-compact .stitch-label-micro {
+  font-size: 9.5px;
+  line-height: 13px;
+}

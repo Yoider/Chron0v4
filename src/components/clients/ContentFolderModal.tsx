@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { sound } from "@/lib/audio";
 import type {
   ContentAsset,
@@ -73,18 +73,224 @@ function formatBytes(bytes: number): string {
 function buildMediaUrl(
   assetId: string,
   apiMode: ContentApiMode,
-  download = false
+  opts: boolean | { download?: boolean; thumb?: "sm" | "md" | "lg" } = false
 ): string {
+  const options = typeof opts === "boolean" ? { download: opts } : opts;
   const params = new URLSearchParams();
   if (apiMode.mode === "share") {
     params.set("shareToken", apiMode.shareToken);
   }
-  if (download) {
+  if (options.download) {
     params.set("download", "1");
+  } else if (options.thumb) {
+    params.set("thumb", options.thumb);
   }
   const qs = params.toString();
   return qs ? `/api/media/${assetId}?${qs}` : `/api/media/${assetId}`;
 }
+
+interface MediaAssetCardProps {
+  asset: ContentAsset;
+  mediaUrl: string;
+  downloadUrl: string;
+  studioHref: string;
+  canOpenStudio: boolean;
+  canManageFolders: boolean;
+  readOnly: boolean;
+  isMenuOpen: boolean;
+  isDeleting: boolean;
+  onPreview: (asset: ContentAsset) => void;
+  onToggleMenu: (assetId: string) => void;
+  onCloseMenu: () => void;
+  onMove: (asset: ContentAsset) => void;
+  onDelete: (assetId: string) => void;
+}
+
+const MediaAssetCard = memo(function MediaAssetCard({
+  asset,
+  mediaUrl,
+  downloadUrl,
+  studioHref,
+  canOpenStudio,
+  canManageFolders,
+  readOnly,
+  isMenuOpen,
+  isDeleting,
+  onPreview,
+  onToggleMenu,
+  onCloseMenu,
+  onMove,
+  onDelete,
+}: MediaAssetCardProps) {
+  const isVideo = asset.mediaKind === "VIDEO";
+  const [posterFailed, setPosterFailed] = useState(false);
+
+  return (
+    <article
+      style={{ contentVisibility: "auto", containIntrinsicSize: "260px" }}
+      className="relative bg-[#211e27] rounded-[10px] border border-[#4a454d] overflow-visible flex flex-col shadow-lg hover:bg-[#2c2832]/70 transition-colors group"
+    >
+      <div className="relative h-44 w-full overflow-hidden rounded-t-[10px] bg-[#100d15]">
+        <button
+          type="button"
+          onClick={() => onPreview(asset)}
+          className="w-full h-full block cursor-pointer relative"
+        >
+          {isVideo && posterFailed ? (
+            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_center,#1b082d_0%,#07050c_100%)]">
+              <div className="w-11 h-11 rounded-[8px] bg-[#1b082d] border border-[#d7bdec]/40 flex items-center justify-center shadow-[2px_2px_0px_#07050c] group-hover:scale-105 transition-transform">
+                <span className="material-symbols-outlined text-[24px] text-[#d7bdec] ms-fill">
+                  play_arrow
+                </span>
+              </div>
+              <span className="stitch-label-micro text-[#d1c5b6] uppercase">
+                VÍDEO
+              </span>
+            </div>
+          ) : (
+            <>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={mediaUrl}
+                alt={asset.fileName}
+                loading="lazy"
+                decoding="async"
+                onError={isVideo ? () => setPosterFailed(true) : undefined}
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+              {isVideo && (
+                <span className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                  <span className="w-11 h-11 rounded-[8px] bg-[#07050c]/80 border border-[#d7bdec]/60 flex items-center justify-center shadow-[2px_2px_0px_#07050c]">
+                    <span className="material-symbols-outlined text-[24px] text-[#d7bdec] ms-fill">
+                      play_arrow
+                    </span>
+                  </span>
+                </span>
+              )}
+            </>
+          )}
+        </button>
+
+        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[4px] bg-[#07050c]/90 text-[#d1c5b6] stitch-data-mono text-[11px] border border-[#4a454d]">
+          {isVideo ? "MP4" : "IMG"}
+        </span>
+
+        <button
+          type="button"
+          aria-label={`Menú rápido de ${asset.fileName}`}
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleMenu(asset.id);
+          }}
+          className="absolute top-2.5 right-2.5 w-8 h-8 rounded-[6px] bg-[#07050c]/90 text-[#e7e0ec] hover:text-[#d7bdec] flex items-center justify-center border border-[#4a454d] cursor-pointer"
+        >
+          <span className="material-symbols-outlined text-[18px]">
+            more_vert
+          </span>
+        </button>
+      </div>
+
+      <div className="p-3.5 flex flex-col gap-1.5">
+        <div className="flex items-center justify-between gap-2">
+          <h3
+            className="stitch-data-mono text-[13px] text-[#e7e0ec] font-bold truncate"
+            title={asset.fileName}
+          >
+            {asset.fileName}
+          </h3>
+          <span className="stitch-data-mono text-[12px] text-[#ccc4ce] shrink-0">
+            {formatBytes(asset.sizeBytes)}
+          </span>
+        </div>
+
+        {asset.caption && (
+          <p className="stitch-body-sm text-[#ccc4ce] line-clamp-1">
+            {asset.caption}
+          </p>
+        )}
+
+        <div className="flex items-center justify-between text-[#ccc4ce] pt-1">
+          <span className="stitch-body-sm flex items-center gap-1">
+            <span className="material-symbols-outlined text-[14px] text-[#d7bdec]">
+              person
+            </span>
+            Autor:{" "}
+            <strong className="text-[#e7e0ec] font-medium">
+              {asset.uploadedBy}
+            </strong>
+          </span>
+
+          {canOpenStudio && (
+            <a
+              href={studioHref}
+              onClick={() => sound.playClick()}
+              className="stitch-label-micro text-[#d7bdec] hover:underline uppercase cursor-pointer no-underline"
+            >
+              Studio →
+            </a>
+          )}
+        </div>
+      </div>
+
+      {/* Quick Action Popover Menu */}
+      {isMenuOpen && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute right-2.5 top-12 w-48 bg-[#2c2832] rounded-[8px] border border-[#4a454d] shadow-2xl z-30 py-1"
+        >
+          {canOpenStudio && (
+            <a
+              href={studioHref}
+              onClick={() => sound.playClick()}
+              className="w-full px-3 py-2 text-left stitch-body-sm text-[#d7bdec] hover:bg-[#37333d] flex items-center gap-2 cursor-pointer no-underline"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                movie_edit
+              </span>
+              <span>Abrir en Studio</span>
+            </a>
+          )}
+          {canManageFolders && (
+            <button
+              type="button"
+              onClick={() => onMove(asset)}
+              className="w-full px-3 py-2 text-left stitch-body-sm text-[#e7e0ec] hover:bg-[#37333d] flex items-center gap-2 cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                drive_file_move
+              </span>
+              <span>Mover a carpeta</span>
+            </button>
+          )}
+          <a
+            href={downloadUrl}
+            download={asset.fileName}
+            onClick={onCloseMenu}
+            className="w-full px-3 py-2 text-left stitch-body-sm text-[#e7e0ec] hover:bg-[#37333d] flex items-center gap-2"
+          >
+            <span className="material-symbols-outlined text-[16px]">
+              download
+            </span>
+            <span>Descargar</span>
+          </a>
+          {!readOnly && (
+            <button
+              type="button"
+              disabled={isDeleting}
+              onClick={() => onDelete(asset.id)}
+              className="w-full px-3 py-2 text-left stitch-body-sm text-[#ffb4ab] hover:bg-[#93000a]/30 flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                delete
+              </span>
+              <span>Eliminar</span>
+            </button>
+          )}
+        </div>
+      )}
+    </article>
+  );
+});
 
 export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
   open,
@@ -231,6 +437,86 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     }
     return childrenByParent.get(effectiveActiveFolderId) ?? [];
   }, [folders, childrenByParent, effectiveActiveFolderId, normalizedQuery]);
+
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const viewKey = `${block?.id ?? ""}|${effectiveActiveFolderId ?? "root"}|${kindFilter}|${normalizedQuery}`;
+  const [batchState, setBatchState] = useState<{ key: string; limit: number }>({
+    key: viewKey,
+    limit: 24,
+  });
+  const visibleLimit = batchState.key === viewKey ? batchState.limit : 24;
+
+  useEffect(() => {
+    if (!open) return;
+    const node = loadMoreRef.current;
+    if (!node || visibleLimit >= visibleAssets.length) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setBatchState((prev) => ({
+            key: viewKey,
+            limit: (prev.key === viewKey ? prev.limit : 24) + 24,
+          }));
+        }
+      },
+      { rootMargin: "400px" }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [open, viewKey, visibleLimit, visibleAssets.length]);
+
+  const handleCardPreview = useCallback((asset: ContentAsset) => {
+    setPreviewAsset(asset);
+  }, []);
+
+  const handleCardToggleMenu = useCallback((assetId: string) => {
+    setOpenMenuAssetId((prev) => (prev === assetId ? null : assetId));
+  }, []);
+
+  const handleCardCloseMenu = useCallback(() => {
+    setOpenMenuAssetId(null);
+  }, []);
+
+  const handleCardMove = useCallback((asset: ContentAsset) => {
+    setOpenMenuAssetId(null);
+    setMovingAsset(asset);
+    setMovingTargetFolderId(asset.folderId ?? null);
+  }, []);
+
+  const handleDeleteAsset = useCallback(
+    async (assetId: string) => {
+      if (!block || readOnly || deletingId) return;
+      setDeletingId(assetId);
+      setOpenMenuAssetId(null);
+      setErrorMsg(null);
+      try {
+        const endpoint =
+          apiMode.mode === "client"
+            ? `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/assets?assetId=${encodeURIComponent(
+                assetId
+              )}`
+            : `/api/share/${apiMode.shareToken}?assetId=${encodeURIComponent(
+                assetId
+              )}`;
+        const res = await fetch(endpoint, { method: "DELETE" });
+        const json = await res.json();
+        if (!res.ok || !json.success) {
+          throw new Error(json.error || "No se pudo eliminar el archivo");
+        }
+        setPreviewAsset((prev) => (prev?.id === assetId ? null : prev));
+        sound.playClick();
+        await onRefresh();
+      } catch (err) {
+        setErrorMsg(
+          err instanceof Error ? err.message : "Error eliminando el archivo"
+        );
+      } finally {
+        setDeletingId(null);
+      }
+    },
+    [apiMode, block, deletingId, onRefresh, readOnly]
+  );
 
   if (!open || !block) return null;
 
@@ -538,39 +824,6 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
       setErrorMsg(err instanceof Error ? err.message : "Error moviendo archivo");
     } finally {
       setMovingBusy(false);
-    }
-  };
-
-  const handleDeleteAsset = async (assetId: string) => {
-    if (readOnly || deletingId) return;
-    setDeletingId(assetId);
-    setOpenMenuAssetId(null);
-    setErrorMsg(null);
-    try {
-      const endpoint =
-        apiMode.mode === "client"
-          ? `/api/clients/${apiMode.clientId}/content-blocks/${block.id}/assets?assetId=${encodeURIComponent(
-              assetId
-            )}`
-          : `/api/share/${apiMode.shareToken}?assetId=${encodeURIComponent(
-              assetId
-            )}`;
-      const res = await fetch(endpoint, { method: "DELETE" });
-      const json = await res.json();
-      if (!res.ok || !json.success) {
-        throw new Error(json.error || "No se pudo eliminar el archivo");
-      }
-      if (previewAsset?.id === assetId) {
-        setPreviewAsset(null);
-      }
-      sound.playClick();
-      await onRefresh();
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Error eliminando el archivo"
-      );
-    } finally {
-      setDeletingId(null);
     }
   };
 
@@ -1147,172 +1400,37 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                 </div>
               </div>
             ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-4">
-                {visibleAssets.map((asset) => {
-                  const isVideo = asset.mediaKind === "VIDEO";
-                  const mediaUrl = buildMediaUrl(asset.id, apiMode, false);
-                  const downloadUrl = buildMediaUrl(asset.id, apiMode, true);
-                  const isMenuOpen = openMenuAssetId === asset.id;
-
-                  return (
-                    <article
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4 pb-4">
+                  {visibleAssets.slice(0, visibleLimit).map((asset) => (
+                    <MediaAssetCard
                       key={asset.id}
-                      className="relative bg-[#211e27] rounded-[10px] border border-[#4a454d] overflow-visible flex flex-col shadow-lg hover:bg-[#2c2832]/70 transition-all group"
-                    >
-                      <div className="relative h-44 w-full overflow-hidden rounded-t-[10px] bg-[#100d15]">
-                        <button
-                          type="button"
-                          onClick={() => setPreviewAsset(asset)}
-                          className="w-full h-full block cursor-pointer"
-                        >
-                          {isVideo ? (
-                            <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[radial-gradient(circle_at_center,#1b082d_0%,#07050c_100%)]">
-                              <div className="w-11 h-11 rounded-[8px] bg-[#1b082d] border border-[#d7bdec]/40 flex items-center justify-center shadow-[2px_2px_0px_#07050c] group-hover:scale-105 transition-transform">
-                                <span className="material-symbols-outlined text-[24px] text-[#d7bdec] ms-fill">
-                                  play_arrow
-                                </span>
-                              </div>
-                              <span className="stitch-label-micro text-[#d1c5b6] uppercase">
-                                VÍDEO
-                              </span>
-                            </div>
-                          ) : (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={mediaUrl}
-                              alt={asset.fileName}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                          )}
-                        </button>
-
-                        <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[4px] bg-[#07050c]/85 backdrop-blur-sm text-[#d1c5b6] stitch-data-mono text-[11px] border border-[#4a454d]">
-                          {isVideo ? "MP4" : "IMG"}
-                        </span>
-
-                        <button
-                          type="button"
-                          aria-label={`Menú rápido de ${asset.fileName}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setOpenMenuAssetId(isMenuOpen ? null : asset.id);
-                          }}
-                          className="absolute top-2.5 right-2.5 w-8 h-8 rounded-[6px] bg-[#07050c]/85 backdrop-blur-sm text-[#e7e0ec] hover:text-[#d7bdec] flex items-center justify-center border border-[#4a454d] cursor-pointer"
-                        >
-                          <span className="material-symbols-outlined text-[18px]">
-                            more_vert
-                          </span>
-                        </button>
-                      </div>
-
-                      <div className="p-3.5 flex flex-col gap-1.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <h3
-                            className="stitch-data-mono text-[13px] text-[#e7e0ec] font-bold truncate"
-                            title={asset.fileName}
-                          >
-                            {asset.fileName}
-                          </h3>
-                          <span className="stitch-data-mono text-[12px] text-[#ccc4ce] shrink-0">
-                            {formatBytes(asset.sizeBytes)}
-                          </span>
-                        </div>
-
-                        {asset.caption && (
-                          <p className="stitch-body-sm text-[#ccc4ce] line-clamp-1">
-                            {asset.caption}
-                          </p>
-                        )}
-
-                        <div className="flex items-center justify-between text-[#ccc4ce] pt-1">
-                          <span className="stitch-body-sm flex items-center gap-1">
-                            <span className="material-symbols-outlined text-[14px] text-[#d7bdec]">
-                              person
-                            </span>
-                            Autor:{" "}
-                            <strong className="text-[#e7e0ec] font-medium">
-                              {asset.uploadedBy}
-                            </strong>
-                          </span>
-
-                          {canOpenStudio && (
-                            <a
-                              href={buildStudioHref(asset.id)}
-                              onClick={() => sound.playClick()}
-                              className="stitch-label-micro text-[#d7bdec] hover:underline uppercase cursor-pointer no-underline"
-                            >
-                              Studio →
-                            </a>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Quick Action Popover Menu */}
-                      {isMenuOpen && (
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className="absolute right-2.5 top-12 w-48 bg-[#2c2832] rounded-[8px] border border-[#4a454d] shadow-2xl z-30 py-1"
-                        >
-                          {canOpenStudio && (
-                            <a
-                              href={buildStudioHref(asset.id)}
-                              onClick={() => sound.playClick()}
-                              className="w-full px-3 py-2 text-left stitch-body-sm text-[#d7bdec] hover:bg-[#37333d] flex items-center gap-2 cursor-pointer no-underline"
-                            >
-                              <span className="material-symbols-outlined text-[16px]">
-                                movie_edit
-                              </span>
-                              <span>Abrir en Studio</span>
-                            </a>
-                          )}
-                          {canManageFolders && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setOpenMenuAssetId(null);
-                                setMovingAsset(asset);
-                                setMovingTargetFolderId(asset.folderId ?? null);
-                              }}
-                              className="w-full px-3 py-2 text-left stitch-body-sm text-[#e7e0ec] hover:bg-[#37333d] flex items-center gap-2 cursor-pointer"
-                            >
-                              <span className="material-symbols-outlined text-[16px]">
-                                drive_file_move
-                              </span>
-                              <span>Mover a carpeta</span>
-                            </button>
-                          )}
-                          <a
-                            href={downloadUrl}
-                            download={asset.fileName}
-                            onClick={() => setOpenMenuAssetId(null)}
-                            className="w-full px-3 py-2 text-left stitch-body-sm text-[#e7e0ec] hover:bg-[#37333d] flex items-center gap-2"
-                          >
-                            <span className="material-symbols-outlined text-[16px]">
-                              download
-                            </span>
-                            <span>Descargar</span>
-                          </a>
-                          {!readOnly && (
-                            <button
-                              type="button"
-                              disabled={deletingId === asset.id}
-                              onClick={() => void handleDeleteAsset(asset.id)}
-                              className="w-full px-3 py-2 text-left stitch-body-sm text-[#ffb4ab] hover:bg-[#93000a]/30 flex items-center gap-2 cursor-pointer disabled:opacity-50"
-                            >
-                              <span className="material-symbols-outlined text-[16px]">
-                                delete
-                              </span>
-                              <span>Eliminar</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </article>
-                  );
-                })}
-              </div>
+                      asset={asset}
+                      mediaUrl={buildMediaUrl(asset.id, apiMode, { thumb: "md" })}
+                      downloadUrl={buildMediaUrl(asset.id, apiMode, { download: true })}
+                      studioHref={buildStudioHref(asset.id)}
+                      canOpenStudio={canOpenStudio}
+                      canManageFolders={canManageFolders}
+                      readOnly={readOnly}
+                      isMenuOpen={openMenuAssetId === asset.id}
+                      isDeleting={deletingId === asset.id}
+                      onPreview={handleCardPreview}
+                      onToggleMenu={handleCardToggleMenu}
+                      onCloseMenu={handleCardCloseMenu}
+                      onMove={handleCardMove}
+                      onDelete={handleDeleteAsset}
+                    />
+                  ))}
+                </div>
+                {visibleLimit < visibleAssets.length && (
+                  <div
+                    ref={loadMoreRef}
+                    className="py-4 text-center stitch-data-mono text-[12px] text-[#ccc4ce]"
+                  >
+                    Cargando más archivos ({visibleLimit} / {visibleAssets.length})...
+                  </div>
+                )}
+              </>
             )}
           </section>
         </div>

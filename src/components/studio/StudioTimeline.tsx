@@ -85,9 +85,9 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   };
 
   return (
-    <section className="h-[250px] shrink-0 bg-[#120d1d] border-t border-[#4a454d] flex flex-col select-none">
+    <section className="h-[210px] lg:h-[var(--studio-timeline-h)] shrink-0 bg-[#120d1d] flex flex-col select-none">
       {/* Timeline Toolbar */}
-      <div className="px-4 py-2 bg-[#1d1a23] border-b border-[#4a454d] flex flex-wrap items-center justify-between gap-2">
+      <div className="px-3 py-1.5 bg-[#1d1a23] border-b border-[#4a454d] flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <button
             type="button"
@@ -155,7 +155,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             return (
               <div
                 key={tr.id}
-                className="flex-1 min-h-[38px] px-3 border-b border-[#4a454d]/50 flex items-center justify-between gap-1 bg-[#1d1a23]/60"
+                className="flex-1 min-h-[32px] px-3 border-b border-[#4a454d]/50 flex items-center justify-between gap-1 bg-[#1d1a23]/60"
               >
                 <div className="flex items-center gap-1.5 min-w-0">
                   <span
@@ -213,7 +213,7 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
                 <div
                   key={tr.id}
                   onClick={handleRulerPointerDown}
-                  className={`flex-1 min-h-[38px] border-b border-[#4a454d]/40 relative ${
+                  className={`flex-1 min-h-[32px] border-b border-[#4a454d]/40 relative ${
                     tr.muted ? "opacity-45" : ""
                   }`}
                 >

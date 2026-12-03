@@ -12,12 +12,23 @@ import {
   type StudioComposition,
   type StudioFilterPreset,
   type StudioTrackId,
-  type StudioTransition,
 } from "@/lib/studio/compositionTypes";
 import { StudioPreviewPlayer } from "./StudioPreviewPlayer";
 import { StudioTimeline } from "./StudioTimeline";
 import { StudioAiCopilot } from "./StudioAiCopilot";
 import { StudioBrandboardDashboard } from "./StudioBrandboardDashboard";
+import { StudioMediaSidebar } from "./StudioMediaSidebar";
+
+const LAYOUT_STORAGE_KEY = "chron0v4_studio_layout_v1";
+const DEFAULT_LAYOUT = {
+  leftWidth: 260,
+  rightWidth: 300,
+  timelineHeight: 210,
+};
+
+function clamp(val: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, Math.round(val)));
+}
 
 interface StudioWorkspaceProps {
   blockId: string;
@@ -51,10 +62,6 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const studioQuery = shareToken
     ? `?shareToken=${encodeURIComponent(shareToken)}`
     : "";
-  const buildMediaSrc = (assetId: string) =>
-    shareToken
-      ? `/api/media/${assetId}?shareToken=${encodeURIComponent(shareToken)}`
-      : `/api/media/${assetId}`;
   const returnHref = shareToken
     ? `/share/${encodeURIComponent(shareToken)}`
     : "/";
@@ -75,7 +82,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [mobilePanel, setMobilePanel] = useState<"editor" | "media" | "ai">(
     "editor"
   );
-  const [mediaQuery, setMediaQuery] = useState("");
+  const [layout, setLayout] = useState(DEFAULT_LAYOUT);
+  const [draggingEdge, setDraggingEdge] = useState<
+    "left" | "right" | "timeline" | null
+  >(null);
 
   const [currentTime, setCurrentTime] = useState(0);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -86,6 +96,33 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFrameRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const rafId = requestAnimationFrame(() => {
+      try {
+        const raw = localStorage.getItem(LAYOUT_STORAGE_KEY);
+        if (!raw) return;
+        const parsed = JSON.parse(raw) as Partial<typeof DEFAULT_LAYOUT>;
+        setLayout({
+          leftWidth:
+            typeof parsed.leftWidth === "number"
+              ? clamp(parsed.leftWidth, 210, 460)
+              : DEFAULT_LAYOUT.leftWidth,
+          rightWidth:
+            typeof parsed.rightWidth === "number"
+              ? clamp(parsed.rightWidth, 240, 480)
+              : DEFAULT_LAYOUT.rightWidth,
+          timelineHeight:
+            typeof parsed.timelineHeight === "number"
+              ? clamp(parsed.timelineHeight, 140, 460)
+              : DEFAULT_LAYOUT.timelineHeight,
+        });
+      } catch {
+        // ignore invalid saved layout
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -278,25 +315,115 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     return null;
   }, [composition, selectedClipId]);
 
-  const filteredAssets = useMemo(() => {
-    const list = data?.block.assets ?? [];
-    const q = mediaQuery.trim().toLowerCase();
-    if (!q) return list;
-    return list.filter((a) => a.fileName.toLowerCase().includes(q));
-  }, [data, mediaQuery]);
-
-  const handleUpdateSelectedClip = (patch: Partial<StudioClip>) => {
-    if (!composition || !selectedClip) return;
-    const next = JSON.parse(JSON.stringify(composition)) as StudioComposition;
-    for (const tr of next.tracks) {
-      const clip = tr.clips.find((c) => c.id === selectedClip.id);
-      if (clip) {
-        Object.assign(clip, patch);
-        break;
+  const handleUpdateSelectedClip = useCallback(
+    (patch: Partial<StudioClip>) => {
+      if (!composition || !selectedClip) return;
+      const next = JSON.parse(JSON.stringify(composition)) as StudioComposition;
+      for (const tr of next.tracks) {
+        const clip = tr.clips.find((c) => c.id === selectedClip.id);
+        if (clip) {
+          Object.assign(clip, patch);
+          break;
+        }
       }
+      commitComposition(next);
+    },
+    [composition, selectedClip, commitComposition]
+  );
+
+  const handleAddAssetToTrack = useCallback(
+    (asset: ContentAsset, trackId: "V1" | "O1") => {
+      if (!composition) return;
+      const isVideo = asset.mediaKind === "VIDEO";
+      const res = applyStudioOperation(composition, {
+        type: "add_clip_to_track",
+        assetId: asset.id,
+        label: asset.fileName,
+        kind: trackId === "O1" ? "image" : isVideo ? "video" : "image",
+        trackId,
+        durationSec: isVideo && trackId === "V1" ? 4.5 : 3,
+      });
+      commitComposition(res.composition, res.affectedClipIds);
+    },
+    [composition, commitComposition]
+  );
+
+  const persistLayout = useCallback((next: typeof DEFAULT_LAYOUT) => {
+    try {
+      localStorage.setItem(LAYOUT_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // ignore storage failure
     }
-    commitComposition(next);
-  };
+  }, []);
+
+  const resetLayoutDimension = useCallback(
+    (edge: "left" | "right" | "timeline") => {
+      setLayout((prev) => {
+        const next = {
+          ...prev,
+          ...(edge === "left"
+            ? { leftWidth: DEFAULT_LAYOUT.leftWidth }
+            : edge === "right"
+              ? { rightWidth: DEFAULT_LAYOUT.rightWidth }
+              : { timelineHeight: DEFAULT_LAYOUT.timelineHeight }),
+        };
+        persistLayout(next);
+        return next;
+      });
+    },
+    [persistLayout]
+  );
+
+  const startResize = useCallback(
+    (edge: "left" | "right" | "timeline", e: React.PointerEvent) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startY = e.clientY;
+      const startLayout = { ...layout };
+      let latestLayout = startLayout;
+
+      setDraggingEdge(edge);
+      document.body.style.userSelect = "none";
+      document.body.style.cursor =
+        edge === "timeline" ? "row-resize" : "col-resize";
+
+      const onPointerMove = (ev: PointerEvent) => {
+        const dx = ev.clientX - startX;
+        const dy = ev.clientY - startY;
+        const next = {
+          ...startLayout,
+          ...(edge === "left"
+            ? { leftWidth: clamp(startLayout.leftWidth + dx, 210, 460) }
+            : edge === "right"
+              ? { rightWidth: clamp(startLayout.rightWidth - dx, 240, 480) }
+              : {
+                  timelineHeight: clamp(
+                    startLayout.timelineHeight - dy,
+                    140,
+                    460
+                  ),
+                }),
+        };
+        latestLayout = next;
+        setLayout(next);
+      };
+
+      const onPointerUp = () => {
+        window.removeEventListener("pointermove", onPointerMove);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+        document.body.style.userSelect = "";
+        document.body.style.cursor = "";
+        setDraggingEdge(null);
+        persistLayout(latestLayout);
+      };
+
+      window.addEventListener("pointermove", onPointerMove);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+    },
+    [layout, persistLayout]
+  );
 
   if (loading) {
     return (
@@ -329,20 +456,29 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[#07050c] text-[#e7e0ec] flex flex-col">
+    <div
+      className="studio-compact h-screen w-screen overflow-hidden bg-[#07050c] text-[#e7e0ec] flex flex-col"
+      style={
+        {
+          "--studio-left-w": `${layout.leftWidth}px`,
+          "--studio-right-w": `${layout.rightWidth}px`,
+          "--studio-timeline-h": `${layout.timelineHeight}px`,
+        } as React.CSSProperties
+      }
+    >
       {/* Top Studio Header (#1d1a23) */}
-      <header className="min-h-14 shrink-0 bg-[#1d1a23] border-b border-[#4a454d] px-3 sm:px-4 py-2 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 sm:gap-3 z-30">
-        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
+      <header className="min-h-11 lg:h-11 shrink-0 bg-[#1d1a23] border-b border-[#4a454d] px-2.5 sm:px-3 py-1.5 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 z-30">
+        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
           <button
             type="button"
             onClick={() => router.push(returnHref)}
-            className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-[6px] bg-[#211e27] border border-[#4a454d] stitch-headline-sm text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec] transition-colors whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1 px-2.5 py-1 rounded-[5px] bg-[#211e27] border border-[#4a454d] stitch-headline-sm text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec] transition-colors whitespace-nowrap cursor-pointer"
           >
             <span className="sm:hidden">← Volver</span>
             <span className="hidden sm:inline">← Volver a carpeta</span>
           </button>
 
-          <div className="hidden sm:flex items-center px-3 py-1 rounded-[6px] bg-[#100d15] border border-[#4a454d] min-w-0">
+          <div className="hidden sm:flex items-center px-2.5 py-0.5 rounded-[5px] bg-[#100d15] border border-[#4a454d] min-w-0">
             <input
               aria-label="Título del proyecto"
               type="text"
@@ -354,7 +490,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 };
                 commitComposition(next);
               }}
-              className="bg-transparent stitch-body-md text-[#e7e0ec] focus:outline-none truncate w-44 lg:w-64"
+              className="bg-transparent stitch-body-md text-[#e7e0ec] focus:outline-none truncate w-40 lg:w-56"
             />
           </div>
 
@@ -630,318 +766,47 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           }}
         />
       ) : (
-        <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
-          {/* Left Sidebar: Media Library + Clip Inspector */}
-          <aside
-            className={`${
-              mobilePanel === "media" ? "flex flex-1" : "hidden"
-            } lg:flex lg:col-span-3 bg-[#1d1a23] lg:border-r border-[#4a454d] flex-col min-h-0 overflow-hidden`}
+        <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+          {/* Left Sidebar: Memoized Media Library + Clip Inspector */}
+          <StudioMediaSidebar
+            assets={data.block.assets}
+            leftTab={leftTab}
+            selectedClip={selectedClip}
+            shareToken={shareToken}
+            mobileVisible={mobilePanel === "media"}
+            onSelectTab={setLeftTab}
+            onAddAssetToTrack={handleAddAssetToTrack}
+            onUpdateSelectedClip={handleUpdateSelectedClip}
+          />
+
+          {/* Interactive Left Resize Handle (Desktop) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar panel de medios"
+            title="Arrastra para ajustar ancho · Doble clic para restablecer"
+            onPointerDown={(e) => startResize("left", e)}
+            onDoubleClick={() => resetLayoutDimension("left")}
+            className={`hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x border-[#4a454d]/60 transition-colors group ${
+              draggingEdge === "left"
+                ? "bg-[#d7bdec]/45 border-[#d7bdec]"
+                : "bg-[#15121a] hover:bg-[#d7bdec]/30 hover:border-[#d7bdec]/70"
+            }`}
           >
-            <div className="flex items-center px-4 pt-3 gap-4 bg-[#211e27] border-b border-[#4a454d] shrink-0">
-              <button
-                type="button"
-                onClick={() => setLeftTab("media")}
-                className={`pb-2.5 stitch-headline-sm cursor-pointer ${
-                  leftTab === "media"
-                    ? "text-[#e7e0ec] border-b-2 border-[#d7bdec]"
-                    : "text-[#ccc4ce] hover:text-[#e7e0ec]"
-                }`}
-              >
-                Medios ({data.block.assets.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => setLeftTab("tools")}
-                className={`pb-2.5 stitch-headline-sm cursor-pointer ${
-                  leftTab === "tools"
-                    ? "text-[#e7e0ec] border-b-2 border-[#d7bdec]"
-                    : "text-[#ccc4ce] hover:text-[#e7e0ec]"
-                }`}
-              >
-                Herramientas
-              </button>
-            </div>
+            <span
+              className={`w-0.5 h-8 rounded-full transition-colors ${
+                draggingEdge === "left"
+                  ? "bg-[#d7bdec]"
+                  : "bg-[#4a454d] group-hover:bg-[#d7bdec]"
+              }`}
+            />
+          </div>
 
-            {leftTab === "media" ? (
-              <div className="flex-1 min-h-0 flex flex-col p-3 gap-3 overflow-hidden">
-                <div className="flex items-center gap-2 px-3 py-2 rounded-[6px] bg-[#100d15] border border-[#4a454d]">
-                  <span className="material-symbols-outlined text-[16px] text-[#ccc4ce]">
-                    search
-                  </span>
-                  <input
-                    type="text"
-                    value={mediaQuery}
-                    onChange={(e) => setMediaQuery(e.target.value)}
-                    placeholder="Buscar archivos en carpeta..."
-                    className="bg-transparent w-full stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
-                  />
-                </div>
-
-                <div className="flex-1 min-h-0 overflow-y-auto space-y-2 pr-1">
-                  {filteredAssets.map((asset) => {
-                    const isVideo = asset.mediaKind === "VIDEO";
-                    return (
-                      <div
-                        key={asset.id}
-                        className="flex items-center gap-2.5 p-2 rounded-[6px] bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] transition-colors"
-                      >
-                        <div className="w-11 h-11 rounded-[4px] overflow-hidden bg-[#07050c] shrink-0 flex items-center justify-center">
-                          {isVideo ? (
-                            <span className="material-symbols-outlined text-[20px] text-[#d7bdec] ms-fill">
-                              movie
-                            </span>
-                          ) : (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              src={buildMediaSrc(asset.id)}
-                              alt={asset.fileName}
-                              loading="lazy"
-                              decoding="async"
-                              className="w-full h-full object-cover"
-                            />
-                          )}
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                          <p className="stitch-data-mono text-[11px] text-[#e7e0ec] truncate">
-                            {asset.fileName}
-                          </p>
-                          <div className="flex items-center gap-2 mt-1">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const res = applyStudioOperation(composition, {
-                                  type: "add_clip_to_track",
-                                  assetId: asset.id,
-                                  label: asset.fileName,
-                                  kind: isVideo ? "video" : "image",
-                                  trackId: "V1",
-                                  durationSec: isVideo ? 4.5 : 3,
-                                });
-                                commitComposition(
-                                  res.composition,
-                                  res.affectedClipIds
-                                );
-                              }}
-                              className="px-2 py-0.5 rounded-[4px] bg-[#1b082d] border border-[#4a454d] text-[#d7bdec] stitch-label-micro uppercase cursor-pointer hover:brightness-110"
-                            >
-                              + V1
-                            </button>
-                            {!isVideo && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  const res = applyStudioOperation(
-                                    composition,
-                                    {
-                                      type: "add_clip_to_track",
-                                      assetId: asset.id,
-                                      label: asset.fileName,
-                                      kind: "image",
-                                      trackId: "O1",
-                                      durationSec: 3,
-                                    }
-                                  );
-                                  commitComposition(
-                                    res.composition,
-                                    res.affectedClipIds
-                                  );
-                                }}
-                                className="px-2 py-0.5 rounded-[4px] bg-[#261c3d] border border-[#4a454d] text-[#d2c1d6] stitch-label-micro uppercase cursor-pointer"
-                              >
-                                + Capa
-                              </button>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : (
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-4">
-                {!selectedClip ? (
-                  <p className="stitch-body-sm text-[#ccc4ce]">
-                    Selecciona un clip en el timeline inferior para editar recortes, velocidad, filtros o texto.
-                  </p>
-                ) : (
-                  <>
-                    <div className="p-3 rounded-[8px] bg-[#211e27] border border-[#4a454d]">
-                      <span className="stitch-label-micro uppercase text-[#d1c5b6]">
-                        Clip seleccionado ({selectedClip.trackId})
-                      </span>
-                      <p className="stitch-data-mono text-[12px] text-[#e7e0ec] truncate mt-0.5">
-                        {selectedClip.label}
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <label className="block">
-                        <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                          Inicio (s)
-                        </span>
-                        <input
-                          type="number"
-                          step="0.2"
-                          min={0}
-                          value={selectedClip.startSec}
-                          onChange={(e) =>
-                            handleUpdateSelectedClip({
-                              startSec: Math.max(0, Number(e.target.value)),
-                            })
-                          }
-                          className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2.5 py-1.5 stitch-data-mono text-[12px] text-[#e7e0ec]"
-                        />
-                      </label>
-                      <label className="block">
-                        <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                          Duración (s)
-                        </span>
-                        <input
-                          type="number"
-                          step="0.2"
-                          min={0.3}
-                          value={selectedClip.durationSec}
-                          onChange={(e) =>
-                            handleUpdateSelectedClip({
-                              durationSec: Math.max(0.3, Number(e.target.value)),
-                            })
-                          }
-                          className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2.5 py-1.5 stitch-data-mono text-[12px] text-[#e7e0ec]"
-                        />
-                      </label>
-                    </div>
-
-                    {selectedClip.kind === "text" ? (
-                      <div className="space-y-3">
-                        <label className="block">
-                          <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                            Texto / Subtítulo
-                          </span>
-                          <textarea
-                            rows={3}
-                            value={selectedClip.textContent ?? ""}
-                            onChange={(e) =>
-                              handleUpdateSelectedClip({
-                                textContent: e.target.value,
-                                label: e.target.value.slice(0, 24) || "Texto",
-                              })
-                            }
-                            className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] p-2.5 stitch-body-sm text-[#e7e0ec]"
-                          />
-                        </label>
-                        <label className="block">
-                          <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                            Posición vertical ({selectedClip.yPercent ?? 76}%)
-                          </span>
-                          <input
-                            type="range"
-                            min={10}
-                            max={90}
-                            value={selectedClip.yPercent ?? 76}
-                            onChange={(e) =>
-                              handleUpdateSelectedClip({
-                                yPercent: Number(e.target.value),
-                              })
-                            }
-                            className="w-full mt-1 accent-[#d7bdec]"
-                          />
-                        </label>
-                      </div>
-                    ) : (
-                      <div className="space-y-3">
-                        <label className="block">
-                          <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                            Filtro de Color
-                          </span>
-                          <select
-                            value={selectedClip.filter}
-                            onChange={(e) =>
-                              handleUpdateSelectedClip({
-                                filter: e.target.value as StudioFilterPreset,
-                              })
-                            }
-                            className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2.5 py-2 stitch-body-sm text-[#e7e0ec]"
-                          >
-                            <option value="none">Natural</option>
-                            <option value="dark-fantasy">Dark-Fantasy</option>
-                            <option value="cinematic-warm">Cinematic Warm</option>
-                            <option value="nocturno">Nocturno</option>
-                            <option value="bw">Blanco y Negro</option>
-                          </select>
-                        </label>
-
-                        <label className="block">
-                          <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                            Velocidad ({selectedClip.speed}x)
-                          </span>
-                          <input
-                            type="range"
-                            min={0.5}
-                            max={2.5}
-                            step={0.1}
-                            value={selectedClip.speed}
-                            onChange={(e) =>
-                              handleUpdateSelectedClip({
-                                speed: Number(e.target.value),
-                              })
-                            }
-                            className="w-full mt-1 accent-[#d7bdec]"
-                          />
-                        </label>
-
-                        <label className="block">
-                          <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                            Transición entrada
-                          </span>
-                          <select
-                            value={selectedClip.transitionIn}
-                            onChange={(e) =>
-                              handleUpdateSelectedClip({
-                                transitionIn: e.target.value as StudioTransition,
-                              })
-                            }
-                            className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2.5 py-2 stitch-body-sm text-[#e7e0ec]"
-                          >
-                            <option value="none">Ninguna</option>
-                            <option value="fade">Fade</option>
-                            <option value="zoom">Zoom</option>
-                            <option value="slide">Slide</option>
-                          </select>
-                        </label>
-
-                        <label className="block">
-                          <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                            Volumen ({Math.round(selectedClip.volume * 100)}%)
-                          </span>
-                          <input
-                            type="range"
-                            min={0}
-                            max={1}
-                            step={0.05}
-                            value={selectedClip.volume}
-                            onChange={(e) =>
-                              handleUpdateSelectedClip({
-                                volume: Number(e.target.value),
-                              })
-                            }
-                            className="w-full mt-1 accent-[#d7bdec]"
-                          />
-                        </label>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            )}
-          </aside>
-
-          {/* Center Player / Code + Multi-Track Timeline */}
+          {/* Center Player / Code + Resizable Multi-Track Timeline */}
           <div
             className={`${
               mobilePanel === "editor" ? "flex flex-1" : "hidden"
-            } lg:flex lg:col-span-6 flex-col min-h-0 overflow-hidden`}
+            } lg:flex lg:flex-1 flex-col min-w-0 min-h-0 overflow-hidden`}
           >
             <StudioPreviewPlayer
               composition={composition}
@@ -960,6 +825,29 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 commitComposition(nextComp)
               }
             />
+
+            {/* Interactive Horizontal Resize Handle (Timeline Height) */}
+            <div
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Redimensionar altura del timeline"
+              title="Arrastra para ajustar altura del timeline · Doble clic para restablecer"
+              onPointerDown={(e) => startResize("timeline", e)}
+              onDoubleClick={() => resetLayoutDimension("timeline")}
+              className={`hidden lg:flex h-1.5 shrink-0 cursor-row-resize items-center justify-center border-y border-[#4a454d]/60 transition-colors group ${
+                draggingEdge === "timeline"
+                  ? "bg-[#d7bdec]/45 border-[#d7bdec]"
+                  : "bg-[#15121a] hover:bg-[#d7bdec]/30 hover:border-[#d7bdec]/70"
+              }`}
+            >
+              <span
+                className={`h-0.5 w-10 rounded-full transition-colors ${
+                  draggingEdge === "timeline"
+                    ? "bg-[#d7bdec]"
+                    : "bg-[#4a454d] group-hover:bg-[#d7bdec]"
+                }`}
+              />
+            </div>
 
             <StudioTimeline
               composition={composition}
@@ -1013,11 +901,34 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             />
           </div>
 
+          {/* Interactive Right Resize Handle (Desktop) */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Redimensionar panel de Copiloto IA"
+            title="Arrastra para ajustar ancho · Doble clic para restablecer"
+            onPointerDown={(e) => startResize("right", e)}
+            onDoubleClick={() => resetLayoutDimension("right")}
+            className={`hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x border-[#4a454d]/60 transition-colors group ${
+              draggingEdge === "right"
+                ? "bg-[#d7bdec]/45 border-[#d7bdec]"
+                : "bg-[#15121a] hover:bg-[#d7bdec]/30 hover:border-[#d7bdec]/70"
+            }`}
+          >
+            <span
+              className={`w-0.5 h-8 rounded-full transition-colors ${
+                draggingEdge === "right"
+                  ? "bg-[#d7bdec]"
+                  : "bg-[#4a454d] group-hover:bg-[#d7bdec]"
+              }`}
+            />
+          </div>
+
           {/* Right Sidebar: AI Video Editing Copilot */}
           <div
             className={`${
               mobilePanel === "ai" ? "flex flex-1" : "hidden"
-            } lg:flex lg:col-span-3 min-h-0 overflow-hidden`}
+            } lg:flex lg:flex-none lg:w-[var(--studio-right-w)] shrink-0 min-h-0 overflow-hidden`}
           >
             <StudioAiCopilot
               blockId={blockId}

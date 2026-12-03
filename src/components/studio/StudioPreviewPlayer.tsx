@@ -44,10 +44,13 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   onSeek,
   onApplyCodeComposition,
 }) => {
-  const mediaSrc = (assetId: string) =>
-    shareToken
-      ? `/api/media/${assetId}?shareToken=${encodeURIComponent(shareToken)}`
-      : `/api/media/${assetId}`;
+  const mediaSrc = (assetId: string, variant?: "lg") => {
+    const params = new URLSearchParams();
+    if (variant) params.set("thumb", variant);
+    if (shareToken) params.set("shareToken", shareToken);
+    const qs = params.toString();
+    return qs ? `/api/media/${assetId}?${qs}` : `/api/media/${assetId}`;
+  };
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [codeText, setCodeText] = useState("");
   const [codeDirty, setCodeDirty] = useState(false);
@@ -221,7 +224,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               ) : (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={mediaSrc(activeBaseClip.assetId)}
+                  src={mediaSrc(activeBaseClip.assetId, "lg")}
                   alt={activeBaseClip.label}
                   style={{ filter: getCssFilterForClip(activeBaseClip) }}
                   className="w-full h-full object-cover"
@@ -246,7 +249,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
                   key={ov.id}
-                  src={mediaSrc(ov.assetId)}
+                  src={mediaSrc(ov.assetId, "lg")}
                   alt={ov.label}
                   style={{ filter: getCssFilterForClip(ov) }}
                   className="absolute bottom-20 right-4 w-24 h-24 object-cover rounded-[6px] border border-[#d7bdec]/50 shadow-lg pointer-events-none"
@@ -258,7 +261,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
             {watermarkAssetId && (
               // eslint-disable-next-line @next/next/no-img-element
               <img
-                src={mediaSrc(watermarkAssetId)}
+                src={mediaSrc(watermarkAssetId, "lg")}
                 alt="Watermark"
                 className="absolute top-3 right-3 w-10 h-10 object-contain opacity-75 pointer-events-none"
               />
