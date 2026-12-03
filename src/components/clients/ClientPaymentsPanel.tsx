@@ -5,12 +5,8 @@ import type { ClientPayment, PaymentStatus } from "@/types";
 import { ClientDropdownMenu, ClientModal } from "./ClientUiPrimitives";
 import { sound } from "@/lib/audio";
 import {
-  Check,
-  Coins,
   Loader2,
-  MoreHorizontal,
   Pencil,
-  Plus,
   Save,
   Trash2,
 } from "lucide-react";
@@ -121,9 +117,16 @@ export const ClientPaymentsPanel: React.FC<ClientPaymentsPanelProps> = ({
   const totalPaid = payments
     .filter((p) => p.status === "PAID")
     .reduce((acc, p) => acc + p.amountEur, 0);
-  const totalPending = payments
-    .filter((p) => p.status === "PENDING" || p.status === "OVERDUE")
-    .reduce((acc, p) => acc + p.amountEur, 0);
+  const pendingItems = payments.filter(
+    (p) => p.status === "PENDING" || p.status === "OVERDUE"
+  );
+  const totalPending = pendingItems.reduce((acc, p) => acc + p.amountEur, 0);
+  const pendingCount = pendingItems.length;
+  const totalTracked = totalPaid + totalPending;
+  const paidPct =
+    totalTracked > 0 ? Math.round((totalPaid / totalTracked) * 100) : 0;
+  const pendingPct =
+    totalTracked > 0 ? Math.round((totalPending / totalTracked) * 100) : 0;
 
   const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -182,148 +185,281 @@ export const ClientPaymentsPanel: React.FC<ClientPaymentsPanelProps> = ({
   };
 
   return (
-    <div className="space-y-3.5">
-      {/* Financial Summary + CTA */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="text-xs font-mono text-purple-200 flex items-center gap-1.5">
-          <Coins className="w-4 h-4 text-amber-300" />
-          <span>Control de Cobros ({payments.length})</span>
-        </span>
+    <div className="flex flex-col">
+      {/* Stitch Section Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-6">
+        <div className="flex items-center gap-4">
+          <div className="w-11 h-11 rounded-[8px] bg-[#d0bcff]/15 flex items-center justify-center text-[#d0bcff] shadow-sm">
+            <span className="material-symbols-outlined text-[24px] ms-fill">
+              monetization_on
+            </span>
+          </div>
+          <div className="flex flex-col">
+            <span className="stitch-label-micro uppercase text-[#cbc3d7] tracking-widest">
+              03 // FACTURACIÓN &amp; RECURRENCIA
+            </span>
+            <h2 className="stitch-headline-md uppercase text-[#e7e0ed] tracking-wide">
+              CONTROL DE COBROS ({payments.length})
+            </h2>
+          </div>
+        </div>
+
         <button
           type="button"
           onClick={openCreateModal}
-          className="cyber-btn cyber-btn-accent text-[11px] py-1 px-2.5 gap-1"
+          className="flex items-center gap-2 px-4 py-2 rounded-[4px] bg-[#d0bcff] hover:bg-[#e9ddff] text-[#3c0091] stitch-headline-sm uppercase transition-all shadow-md hover:scale-[1.02] cursor-pointer"
         >
-          <Plus className="w-3.5 h-3.5" />
-          <span>Registrar cobro</span>
+          <span className="material-symbols-outlined text-[18px]">add</span>
+          <span>+ Registrar cobro</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        <div className="bg-[#131220] border border-[#27233d] rounded-md p-3">
-          <div className="text-[10px] font-mono text-purple-300/70">
-            Cuota mensual base
+      {/* Stitch 3 Visual KPI Cards (grid 3 columns) */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-8">
+        {/* KPI 1: Cuota mensual base */}
+        <div className="relative overflow-hidden rounded-[8px] bg-[#211e27] p-6 shadow-lg flex flex-col justify-between gap-4 bg-gradient-to-br from-[#d0bcff]/10 via-transparent to-transparent">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-[#d0bcff]/60" />
+          <div className="flex items-center justify-between">
+            <span className="stitch-body-sm text-[#cbc3d7]">
+              Cuota mensual base
+            </span>
+            <span className="material-symbols-outlined text-[20px] text-[#d0bcff]">
+              autorenew
+            </span>
           </div>
-          <div className="font-silk text-base text-white mt-0.5">
-            {monthlyFeeEur} €/mes
+          <div className="flex items-end justify-between gap-2">
+            <span className="stitch-headline-lg text-[#d0bcff]">
+              {monthlyFeeEur} €/mes
+            </span>
+            <span className="stitch-data-mono text-[#cbc3d7]">MRR FIJO</span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[#37333d] overflow-hidden">
+            <div
+              className={`h-full bg-[#d0bcff] rounded-full transition-all duration-500 ${
+                monthlyFeeEur > 0 ? "w-full" : "w-0"
+              }`}
+            />
           </div>
         </div>
-        <div className="bg-emerald-950/20 border border-emerald-500/40 rounded-md p-3">
-          <div className="text-[10px] font-mono text-emerald-300/80">
-            Cobrado total
+
+        {/* KPI 2: Cobrado total */}
+        <div className="relative overflow-hidden rounded-[8px] bg-[#211e27] p-6 shadow-lg flex flex-col justify-between gap-4 bg-gradient-to-br from-[#10b981]/10 via-transparent to-transparent">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-[#10b981]" />
+          <div className="flex items-center justify-between">
+            <span className="stitch-body-sm text-[#cbc3d7]">Cobrado total</span>
+            <span className="material-symbols-outlined text-[20px] text-[#10b981] ms-fill">
+              check_circle
+            </span>
           </div>
-          <div className="font-silk text-base text-emerald-300 mt-0.5">
-            {totalPaid} €
+          <div className="flex items-end justify-between gap-2">
+            <span className="stitch-headline-lg text-[#10b981]">
+              {totalPaid} €
+            </span>
+            <svg className="w-16 h-7 text-[#10b981]" fill="none" viewBox="0 0 64 28">
+              <path
+                d="M2 24 L16 18 L30 20 L46 8 L62 4"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth="2.5"
+              />
+              <circle cx="62" cy="4" fill="currentColor" r="3" />
+            </svg>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[#37333d] overflow-hidden">
+            <div
+              className="h-full bg-[#10b981] rounded-full transition-all duration-500"
+              style={{ width: `${paidPct}%` }}
+            />
           </div>
         </div>
-        <div className="bg-amber-950/20 border border-amber-500/40 rounded-md p-3">
-          <div className="text-[10px] font-mono text-amber-300/80">
-            Pendiente de cobro
+
+        {/* KPI 3: Pendiente de cobro */}
+        <div className="relative overflow-hidden rounded-[8px] bg-[#211e27] p-6 shadow-lg flex flex-col justify-between gap-4 bg-gradient-to-br from-[#f59e0b]/10 via-transparent to-transparent">
+          <div className="absolute top-0 left-0 right-0 h-1 bg-[#f59e0b]" />
+          <div className="flex items-center justify-between">
+            <span className="stitch-body-sm text-[#cbc3d7]">
+              Pendiente de cobro
+            </span>
+            <span className="material-symbols-outlined text-[20px] text-[#f59e0b]">
+              schedule
+            </span>
           </div>
-          <div className="font-silk text-base text-amber-200 mt-0.5">
-            {totalPending} €
+          <div className="flex items-end justify-between gap-2">
+            <span className="stitch-headline-lg text-[#f59e0b]">
+              {totalPending} €
+            </span>
+            <span
+              className={`stitch-label-micro uppercase px-2 py-1 rounded-[2px] ${
+                pendingCount > 0
+                  ? "bg-[#f59e0b]/15 text-[#f59e0b]"
+                  : "bg-[#10b981]/15 text-[#10b981]"
+              }`}
+            >
+              {pendingCount > 0
+                ? `${pendingCount} ${
+                    pendingCount === 1 ? "VENCIMIENTO" : "VENCIMIENTOS"
+                  }`
+                : "AL DÍA"}
+            </span>
+          </div>
+          <div className="w-full h-1.5 rounded-full bg-[#37333d] overflow-hidden">
+            <div
+              className="h-full bg-[#f59e0b] rounded-full transition-all duration-500"
+              style={{ width: `${pendingPct}%` }}
+            />
           </div>
         </div>
       </div>
 
-      {/* Payments History */}
-      <div className="space-y-2">
+      {/* Stitch Ledger History Section */}
+      <div className="flex flex-col gap-4">
+        <div className="flex items-center justify-between px-1">
+          <span className="stitch-label-micro uppercase text-[#cbc3d7] tracking-widest">
+            HISTORIAL DE MOVIMIENTOS // LEDGER
+          </span>
+          <span className="stitch-data-mono text-[#cbc3d7]">
+            {payments.length} {payments.length === 1 ? "REGISTRO" : "REGISTROS"}
+          </span>
+        </div>
+
         {payments.length === 0 ? (
-          <div className="bg-[#131220] border border-[#27233d] rounded-md p-6 text-center space-y-2.5">
-            <Coins className="w-5 h-5 text-amber-300/75 mx-auto" />
-            <p className="text-xs font-chat text-purple-200/70 max-w-md mx-auto">
+          <div className="rounded-[8px] bg-[#211e27] p-10 text-center space-y-4 shadow-md">
+            <div className="w-12 h-12 rounded-[8px] bg-[#f59e0b]/15 text-[#f59e0b] flex items-center justify-center mx-auto">
+              <span className="material-symbols-outlined text-[26px] ms-fill">
+                monetization_on
+              </span>
+            </div>
+            <p className="stitch-body-sm text-[#cbc3d7] max-w-md mx-auto">
               Sin cobros registrados todavía. Cuando termine la semana de prueba o acuerdes fecha de cuota, regístralo en 1 clic.
             </p>
             <button
               type="button"
               onClick={openCreateModal}
-              className="cyber-btn cyber-btn-accent text-[11px] gap-1.5"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-[4px] bg-[#d0bcff] hover:bg-[#e9ddff] text-[#3c0091] stitch-headline-sm uppercase shadow-md transition-colors cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Registrar primer cobro</span>
+              <span className="material-symbols-outlined text-[18px]">add</span>
+              <span>+ Registrar primer cobro</span>
             </button>
           </div>
         ) : (
-          payments.map((pay) => {
-            const meta = PAYMENT_STATUS_META[pay.status];
-            return (
-              <div
-                key={pay.id}
-                className="bg-[#131220] border border-[#27233d] hover:border-[#3c365c] rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2"
-              >
-                <div className="space-y-0.5 min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className={`pixel-tag text-[8px] ${meta.cls}`}>
+          <div className="flex flex-col gap-4">
+            {payments.map((pay) => {
+              const meta = PAYMENT_STATUS_META[pay.status];
+              const isPaid = pay.status === "PAID";
+              const isOverdue = pay.status === "OVERDUE";
+              const barCls = isPaid
+                ? "bg-[#10b981]"
+                : isOverdue
+                  ? "bg-[#f43f5e]"
+                  : pay.status === "PENDING"
+                    ? "bg-[#f59e0b]"
+                    : "bg-[#958ea0]";
+              const badgeCls = isPaid
+                ? "bg-[#10b981]/20 text-[#10b981]"
+                : isOverdue
+                  ? "bg-[#f43f5e]/20 text-[#f43f5e]"
+                  : pay.status === "PENDING"
+                    ? "bg-[#f59e0b]/20 text-[#f59e0b]"
+                    : "bg-[#37333d] text-[#cbc3d7]";
+              const amountCls = isPaid
+                ? "text-[#10b981]"
+                : isOverdue
+                  ? "text-[#f43f5e]"
+                  : "text-[#f59e0b]";
+
+              return (
+                <div
+                  key={pay.id}
+                  className="relative overflow-hidden rounded-[8px] bg-[#211e27] hover:bg-[#2c2832] transition-colors shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4 p-6 pl-8"
+                >
+                  <div
+                    className={`absolute left-0 top-0 bottom-0 w-1 transition-colors ${barCls}`}
+                  />
+
+                  <div className="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+                    <span
+                      className={`stitch-label-micro uppercase px-2.5 py-1 rounded-[2px] shrink-0 w-fit ${badgeCls}`}
+                    >
                       {meta.label}
                     </span>
-                    <span className="font-chat text-xs font-semibold text-white">
-                      {pay.concept}
-                    </span>
-                    <span className="font-mono text-xs text-emerald-300 font-bold">
+                    <div className="flex flex-col min-w-0">
+                      <span className="stitch-body-lg font-semibold text-[#e7e0ed] truncate">
+                        {pay.concept}
+                      </span>
+                      <span className="stitch-body-sm text-[#cbc3d7]">
+                        {pay.method || "Sin método"}
+                        {pay.dueDate
+                          ? ` · Vence ${new Date(
+                              pay.dueDate
+                            ).toLocaleDateString("es-ES")}`
+                          : ""}
+                        {pay.paidAt
+                          ? ` · Cobrado ${new Date(
+                              pay.paidAt
+                            ).toLocaleDateString("es-ES")}`
+                          : ""}
+                        {pay.notes ? ` · ${pay.notes}` : ""}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between md:justify-end gap-4 shrink-0">
+                    <span
+                      className={`stitch-data-mono bg-[#0f0d15] px-4 py-2 rounded-[4px] ${amountCls}`}
+                    >
                       {pay.amountEur} €
                     </span>
-                  </div>
-                  <div className="text-[10px] font-mono text-purple-300/70">
-                    {pay.method || "Sin método"}
-                    {pay.dueDate
-                      ? ` · Vence ${new Date(pay.dueDate).toLocaleDateString(
-                          "es-ES"
-                        )}`
-                      : ""}
-                    {pay.paidAt
-                      ? ` · Cobrado ${new Date(pay.paidAt).toLocaleDateString(
-                          "es-ES"
-                        )}`
-                      : ""}
-                    {pay.notes ? ` · ${pay.notes}` : ""}
-                  </div>
-                </div>
 
-                <div className="flex items-center gap-1.5 flex-shrink-0">
-                  {pay.status !== "PAID" && (
-                    <button
-                      type="button"
-                      onClick={() => void handleMarkPaid(pay.id)}
-                      className="cyber-btn text-[10px] py-1 px-2.5 gap-1 border-emerald-500/60 text-emerald-200"
-                    >
-                      <Check className="w-3 h-3" />
-                      <span>Marcar pagado</span>
-                    </button>
-                  )}
-
-                  <ClientDropdownMenu
-                    widthClass="w-40"
-                    renderTrigger={({ toggle }) => (
+                    {!isPaid && (
                       <button
                         type="button"
-                        onClick={toggle}
-                        aria-label={`Opciones de ${pay.concept}`}
-                        className="p-1.5 rounded-sm border border-[#2a2642] bg-[#161426] hover:border-purple-400 text-purple-200 cursor-pointer"
+                        onClick={() => void handleMarkPaid(pay.id)}
+                        className="flex items-center gap-1.5 px-4 py-2 rounded-[4px] bg-[#10b981] hover:bg-[#10b981]/90 text-[#003640] stitch-body-sm font-semibold transition-all shadow-sm cursor-pointer"
                       >
-                        <MoreHorizontal className="w-3.5 h-3.5" />
+                        <span className="material-symbols-outlined text-[16px]">
+                          check
+                        </span>
+                        <span>Marcar pagado</span>
                       </button>
                     )}
-                    items={[
-                      {
-                        id: "edit",
-                        label: "Editar cobro",
-                        icon: <Pencil className="w-3.5 h-3.5" />,
-                        onSelect: () => openEditModal(pay),
-                      },
-                      "divider",
-                      {
-                        id: "delete",
-                        label: "Eliminar",
-                        danger: true,
-                        icon: <Trash2 className="w-3.5 h-3.5" />,
-                        onSelect: () => void handleDelete(pay.id),
-                      },
-                    ]}
-                  />
+
+                    <ClientDropdownMenu
+                      widthClass="w-40"
+                      renderTrigger={({ toggle }) => (
+                        <button
+                          type="button"
+                          onClick={toggle}
+                          aria-label={`Opciones de ${pay.concept}`}
+                          className="w-9 h-9 rounded-[4px] bg-[#1d1a23] hover:bg-[#3b3742] text-[#cbc3d7] hover:text-[#e7e0ed] flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[20px]">
+                            more_horiz
+                          </span>
+                        </button>
+                      )}
+                      items={[
+                        {
+                          id: "edit",
+                          label: "Editar cobro",
+                          icon: <Pencil className="w-3.5 h-3.5" />,
+                          onSelect: () => openEditModal(pay),
+                        },
+                        "divider",
+                        {
+                          id: "delete",
+                          label: "Eliminar",
+                          danger: true,
+                          icon: <Trash2 className="w-3.5 h-3.5" />,
+                          onSelect: () => void handleDelete(pay.id),
+                        },
+                      ]}
+                    />
+                  </div>
                 </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
       </div>
 

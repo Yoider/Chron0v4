@@ -20,16 +20,10 @@ import {
 import { sound } from "@/lib/audio";
 import {
   Check,
-  ChevronDown,
   Copy,
   ExternalLink,
-  FileDown,
-  FileText,
-  Globe,
   Layers,
   Loader2,
-  MessageCircle,
-  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -479,6 +473,14 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
     await persistPlans(nextPlans, "Plan eliminado de la propuesta.");
   };
 
+  const handleQuickDeletePlan = async (idx: number) => {
+    if (!activeProposal || savingPlan) return;
+    if (!window.confirm("¿Quitar este plan de la propuesta?")) return;
+    sound.playDelete();
+    const nextPlans = activePlans.filter((_, i) => i !== idx);
+    await persistPlans(nextPlans, "Plan eliminado de la propuesta.");
+  };
+
   const handleOpenWaModal = () => {
     sound.playClick();
     setWaDraft(activeWhatsappText);
@@ -616,14 +618,14 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
   ];
 
   return (
-    <div className="space-y-4">
+    <div className="flex flex-col gap-4">
       {feedback && (
-        <div className="px-3 py-2 bg-[#161327] border border-[#4c337d] rounded-md flex items-center justify-between gap-2 text-xs font-chat text-purple-100">
+        <div className="px-4 py-2 bg-[#1d1a23] rounded-[4px] shadow-sm flex items-center justify-between gap-2 stitch-body-sm text-[#d0bcff]">
           <span>{feedback}</span>
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-[10px] font-mono text-purple-300/75 hover:text-white cursor-pointer"
+            className="stitch-label-micro text-[#cbc3d7] hover:text-white cursor-pointer"
           >
             OK
           </button>
@@ -631,13 +633,15 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
       )}
 
       {!activeProposal ? (
-        <div className="bg-[#131220] border border-[#27233d] rounded-md p-7 text-center space-y-3">
-          <FileText className="w-7 h-7 text-purple-400 mx-auto" />
+        <div className="bg-[#211e27] rounded-[8px] p-8 text-center space-y-3 shadow-md">
+          <span className="material-symbols-outlined text-[32px] text-[#d0bcff]">
+            description
+          </span>
           <div className="space-y-1">
-            <h3 className="font-silk text-xs text-white uppercase">
+            <h3 className="stitch-headline-sm text-[#e7e0ed] uppercase">
               Sin presupuestos creados todavía
             </h3>
-            <p className="text-xs font-chat text-purple-300/70 max-w-md mx-auto">
+            <p className="stitch-body-sm text-[#cbc3d7] max-w-md mx-auto">
               Crea una propuesta con planes escalonados (Esencial / Completo), texto listo para WhatsApp y Estudio PDF A4.
             </p>
           </div>
@@ -645,9 +649,9 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
             <button
               type="button"
               onClick={() => openProposalModal("create")}
-              className="cyber-btn cyber-btn-accent text-[11px] gap-1.5"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#d0bcff] hover:bg-[#e9ddff] text-[#3c0091] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] cursor-pointer transition-colors"
             >
-              <Plus className="w-3.5 h-3.5" />
+              <span className="material-symbols-outlined text-[16px]">add</span>
               <span>Crear propuesta</span>
             </button>
             <button
@@ -657,17 +661,19 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
                   `Redacta una propuesta comercial clara para "${clientName}" con semana de prueba y 2 planes mensuales (sin enviarla automáticamente).`
                 )
               }
-              className="cyber-btn text-[11px] gap-1.5 border-emerald-500/55 text-emerald-200"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#2c2832] hover:bg-[#3b3742] text-[#10b981] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] cursor-pointer transition-colors"
             >
-              <Sparkles className="w-3.5 h-3.5" />
+              <span className="material-symbols-outlined text-[16px] ms-fill">
+                auto_awesome
+              </span>
               <span>Generar con CHRON-BIZ</span>
             </button>
           </div>
         </div>
       ) : (
-        <>
-          {/* Compact Proposals Header Bar */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <section className="flex flex-col gap-4">
+          {/* Stitch Proposal Version Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-4 bg-[#1d1a23] rounded-[4px] px-4 py-2 shadow-sm">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <ClientDropdownMenu
                 align="left"
@@ -677,15 +683,14 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
                   <button
                     type="button"
                     onClick={toggle}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 bg-[#151423] border border-[#302b4a] hover:border-purple-400 rounded-md text-xs font-chat text-white cursor-pointer max-w-full"
+                    className="inline-flex items-center gap-1.5 stitch-headline-sm text-[#e7e0ed] hover:text-[#d0bcff] transition-colors cursor-pointer max-w-full"
                   >
-                    <span className="font-mono text-purple-300 font-bold">
-                      v{activeProposal.version}
+                    <span className="truncate max-w-[260px] sm:max-w-[360px]">
+                      v{activeProposal.version} · {activeProposal.title}
                     </span>
-                    <span className="truncate max-w-[220px] sm:max-w-[300px]">
-                      {activeProposal.title}
+                    <span className="material-symbols-outlined text-[18px] text-[#cbc3d7]">
+                      arrow_drop_down
                     </span>
-                    <ChevronDown className="w-3.5 h-3.5 text-purple-300/75 flex-shrink-0" />
                   </button>
                 )}
               />
@@ -696,38 +701,56 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
                 onChange={(e) =>
                   void handleQuickStatusChange(e.target.value as ProposalStatus)
                 }
-                className={`border rounded-sm px-2 py-1 text-[10px] font-mono outline-none cursor-pointer ${
-                  PROPOSAL_STATUS_META[activeProposal.status].cls
+                className={`stitch-label-micro uppercase px-2 py-0.5 rounded-[2px] outline-none cursor-pointer ${
+                  activeProposal.status === "ACCEPTED"
+                    ? "bg-[#10b981]/15 text-[#10b981]"
+                    : activeProposal.status === "SENT"
+                      ? "bg-[#4cd7f6]/15 text-[#4cd7f6]"
+                      : activeProposal.status === "REJECTED"
+                        ? "bg-[#f43f5e]/15 text-[#f43f5e]"
+                        : "bg-[#2c2832] text-[#cbc3d7]"
                 }`}
               >
-                <option value="DRAFT">Borrador</option>
-                <option value="SENT">Enviada</option>
-                <option value="ACCEPTED">Aceptada</option>
-                <option value="REJECTED">Rechazada</option>
+                <option value="DRAFT" className="bg-[#211e27] text-[#e7e0ed]">
+                  Borrador
+                </option>
+                <option value="SENT" className="bg-[#211e27] text-[#e7e0ed]">
+                  Enviada
+                </option>
+                <option value="ACCEPTED" className="bg-[#211e27] text-[#e7e0ed]">
+                  Aceptada
+                </option>
+                <option value="REJECTED" className="bg-[#211e27] text-[#e7e0ed]">
+                  Rechazada
+                </option>
               </select>
             </div>
 
-            <div className="flex items-center gap-2 flex-shrink-0">
-              <button
-                type="button"
-                onClick={handleOpenWaModal}
-                aria-label="Mensaje listo para WhatsApp"
-                title="Mensaje listo para WhatsApp (copiar, abrir o editar)"
-                className="p-2 rounded-sm border border-emerald-500/55 bg-emerald-950/45 hover:bg-emerald-900/60 text-emerald-300 cursor-pointer"
-              >
-                <MessageCircle className="w-4 h-4" />
-              </button>
-
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => {
                   sound.playClick();
                   setIsPdfStudioOpen(true);
                 }}
-                className="cyber-btn cyber-btn-accent text-[11px] py-1.5 px-3 gap-1.5"
+                className="flex items-center gap-1.5 bg-[#2c2832] hover:bg-[#3b3742] text-[#e7e0ed] px-2.5 py-1.5 rounded-[2px] stitch-body-sm transition-colors cursor-pointer"
               >
-                <FileDown className="w-3.5 h-3.5" />
+                <span className="material-symbols-outlined text-[#d0bcff] text-[16px]">
+                  picture_as_pdf
+                </span>
                 <span>Estudio PDF A4</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleOpenWaModal}
+                aria-label="Enviar por WhatsApp"
+                title="Mensaje listo para WhatsApp (copiar, abrir o editar)"
+                className="flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#10b981]/15 hover:bg-[#10b981]/25 text-[#10b981] transition-colors cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">
+                  chat
+                </span>
               </button>
 
               <ClientDropdownMenu
@@ -736,12 +759,12 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
                   <button
                     type="button"
                     onClick={toggle}
-                    className="cyber-btn text-[11px] py-1.5 px-2.5 gap-1.5"
-                    aria-label="Opciones de propuesta"
+                    aria-label="Más opciones"
+                    className="flex items-center justify-center w-8 h-8 rounded-[2px] bg-[#2c2832] hover:bg-[#3b3742] text-[#cbc3d7] hover:text-[#e7e0ed] transition-colors cursor-pointer"
                   >
-                    <MoreHorizontal className="w-3.5 h-3.5" />
-                    <span className="hidden sm:inline">Opciones</span>
-                    <ChevronDown className="w-3 h-3 opacity-75" />
+                    <span className="material-symbols-outlined text-[18px]">
+                      more_horiz
+                    </span>
                   </button>
                 )}
                 items={[
@@ -786,149 +809,190 @@ export const ClientProposalsPanel: React.FC<ClientProposalsPanelProps> = ({
             </div>
           </div>
 
-          {/* Trial & Web Setup Read Cards */}
+          {/* Stitch Trial & Web Setup 2-Column Info Cards */}
           {(activeProposal.trialSummary || activeProposal.webSetupSummary) && (
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-              <div className="bg-[#0d222b]/70 border border-cyan-500/40 rounded-md p-3.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-silk text-cyan-300 uppercase">
-                    Semana de Prueba / Arranque
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div
+                onClick={() => openProposalModal("edit")}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") openProposalModal("edit");
+                }}
+                className="bg-[#211e27] rounded-[4px] p-4 shadow-sm flex items-start gap-4 hover:bg-[#2c2832] transition-colors cursor-pointer text-left"
+              >
+                <div className="w-10 h-10 rounded-[2px] bg-[#10b981]/15 text-[#10b981] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[20px]">
+                    rocket_launch
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => openProposalModal("edit")}
-                    className="p-1 text-cyan-300/70 hover:text-white cursor-pointer"
-                    title="Editar bloque de prueba"
-                  >
-                    <Pencil className="w-3 h-3" />
-                  </button>
                 </div>
-                <p className="font-chat text-xs text-purple-100/90 leading-relaxed">
-                  {activeProposal.trialSummary || "Sin especificar."}
-                </p>
+                <div className="flex flex-col gap-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="stitch-headline-sm text-[#e7e0ed]">
+                      Semana de Prueba / Arranque
+                    </h3>
+                    <span className="stitch-data-mono text-[#10b981] bg-[#10b981]/10 px-1.5 py-0.5 rounded-[2px]">
+                      0 €
+                    </span>
+                  </div>
+                  <p className="stitch-body-sm text-[#cbc3d7]">
+                    {activeProposal.trialSummary || "Sin especificar."}
+                  </p>
+                </div>
               </div>
 
-              <div className="bg-[#1b1530]/75 border border-purple-500/40 rounded-md p-3.5 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-silk text-purple-300 uppercase inline-flex items-center gap-1.5">
-                    <Globe className="w-3 h-3" />
-                    <span>Creación Web / Landing</span>
+              <div
+                onClick={() => openProposalModal("edit")}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") openProposalModal("edit");
+                }}
+                className="bg-[#211e27] rounded-[4px] p-4 shadow-sm flex items-start gap-4 hover:bg-[#2c2832] transition-colors cursor-pointer text-left"
+              >
+                <div className="w-10 h-10 rounded-[2px] bg-[#4cd7f6]/15 text-[#4cd7f6] flex items-center justify-center shrink-0">
+                  <span className="material-symbols-outlined text-[20px]">
+                    language
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => openProposalModal("edit")}
-                    className="p-1 text-purple-300/70 hover:text-white cursor-pointer"
-                    title="Editar condiciones web"
-                  >
-                    <Pencil className="w-3 h-3" />
-                  </button>
                 </div>
-                <p className="font-chat text-xs text-purple-100/90 leading-relaxed">
-                  {activeProposal.webSetupSummary || "Sin especificar."}
-                </p>
+                <div className="flex flex-col gap-1 min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="stitch-headline-sm text-[#e7e0ed]">
+                      Creación Web / Setup
+                    </h3>
+                    <span className="stitch-data-mono text-[#4cd7f6] bg-[#4cd7f6]/10 px-1.5 py-0.5 rounded-[2px]">
+                      0 €
+                    </span>
+                  </div>
+                  <p className="stitch-body-sm text-[#cbc3d7]">
+                    {activeProposal.webSetupSummary || "Sin especificar."}
+                  </p>
+                </div>
               </div>
             </div>
           )}
 
-          {/* Plans Read Grid with per-card Edit Popup trigger */}
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[10px] font-silk text-purple-200 uppercase tracking-wider">
-                Planes y Tarifas ({activePlans.length})
+          {/* Plans Header + Stitch 2-Column Plan Cards */}
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <span className="stitch-label-micro text-[#cbc3d7] uppercase tracking-widest">
+              Planes y Tarifas ({activePlans.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => openPlanModal(null)}
+              className="stitch-body-sm px-2.5 py-1 rounded-[2px] bg-[#2c2832] hover:bg-[#3b3742] text-[#e7e0ed] inline-flex items-center gap-1 cursor-pointer transition-colors"
+            >
+              <span className="material-symbols-outlined text-[15px] text-[#10b981]">
+                add
               </span>
-              <button
-                type="button"
-                onClick={() => openPlanModal(null)}
-                className="text-[11px] font-mono px-2.5 py-1 rounded-sm border border-[#322d4d] bg-[#141322] hover:border-purple-400 text-purple-100 inline-flex items-center gap-1 cursor-pointer"
-              >
-                <Plus className="w-3 h-3" />
-                <span>Añadir plan</span>
-              </button>
-            </div>
-
-            {activePlans.length === 0 ? (
-              <div className="bg-[#131220] border border-[#27233d] rounded-md p-4 text-center text-xs font-chat text-purple-300/70">
-                Sin planes todavía. Añade uno para comparar precios.
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
-                {activePlans.map((plan, idx) => (
-                  <div
-                    key={`plan-card-${idx}`}
-                    className={`rounded-md p-4 border flex flex-col justify-between gap-3 ${
-                      plan.recommended
-                        ? "bg-[#121f1c] border-emerald-500/60"
-                        : "bg-[#131220] border-[#28243e]"
-                    }`}
-                  >
-                    <div className="space-y-2.5">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="space-y-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <h4 className="font-chat text-sm font-bold text-white">
-                              {plan.name}
-                            </h4>
-                            {plan.recommended && (
-                              <span className="pixel-tag text-[8px] border-emerald-500/60 bg-emerald-950/75 text-emerald-200">
-                                RECOMENDADO
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex items-baseline gap-1 font-mono">
-                            <span
-                              className={`text-xl font-bold ${
-                                plan.recommended
-                                  ? "text-emerald-300"
-                                  : "text-white"
-                              }`}
-                            >
-                              {plan.priceEur} €
-                            </span>
-                            <span className="text-[11px] text-purple-300/70">
-                              {plan.billingCycle === "ONE_TIME"
-                                ? "único"
-                                : "/mes"}
-                            </span>
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={() => openPlanModal(idx)}
-                          className="px-2 py-1 rounded-sm border border-[#322d4d] bg-[#161425] hover:border-purple-400 text-[10px] font-mono text-purple-200 inline-flex items-center gap-1 cursor-pointer flex-shrink-0"
-                        >
-                          <Pencil className="w-3 h-3" />
-                          <span>Editar</span>
-                        </button>
-                      </div>
-
-                      {plan.features.length > 0 && (
-                        <ul className="space-y-1.5 pt-1">
-                          {plan.features.map((feat, fIdx) => (
-                            <li
-                              key={`feat-${idx}-${fIdx}`}
-                              className="flex items-start gap-2 text-xs font-chat text-purple-100/90"
-                            >
-                              <Check className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0 mt-0.5" />
-                              <span>{feat}</span>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
+              <span>Añadir plan</span>
+            </button>
           </div>
 
+          {activePlans.length === 0 ? (
+            <div className="bg-[#211e27] rounded-[4px] p-6 text-center stitch-body-sm text-[#cbc3d7] shadow-sm">
+              Sin planes todavía. Añade uno para comparar precios.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {activePlans.map((plan, idx) => (
+                <article
+                  key={`plan-card-${idx}`}
+                  className={
+                    plan.recommended
+                      ? "bg-[#2c2832] rounded-[4px] p-4 shadow-[3px_3px_0px_rgba(0,0,0,0.75)] flex flex-col justify-between gap-4"
+                      : "bg-[#211e27] rounded-[4px] p-4 shadow-md flex flex-col justify-between gap-4"
+                  }
+                >
+                  <div className="flex flex-col gap-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="stitch-headline-md text-[#e7e0ed]">
+                            {plan.name}
+                          </h3>
+                          {plan.recommended ? (
+                            <span className="stitch-label-micro uppercase bg-[#d0bcff] text-[#3c0091] px-2 py-0.5 rounded-[2px]">
+                              Recomendado
+                            </span>
+                          ) : (
+                            <span className="stitch-label-micro uppercase bg-[#10b981]/15 text-[#10b981] px-2 py-0.5 rounded-[2px]">
+                              Opción {idx + 1}
+                            </span>
+                          )}
+                        </div>
+                        <span className="stitch-body-sm text-[#cbc3d7]">
+                          {plan.recommended
+                            ? "Cobertura integral de contenido y captación"
+                            : "Presencia constante y mantenimiento base"}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          aria-label="Editar plan"
+                          onClick={() => openPlanModal(idx)}
+                          className="w-7 h-7 rounded-[2px] flex items-center justify-center text-[#cbc3d7] hover:text-[#d0bcff] hover:bg-[#3b3742] transition-colors cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">
+                            edit
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Borrar plan"
+                          onClick={() => void handleQuickDeletePlan(idx)}
+                          className="w-7 h-7 rounded-[2px] flex items-center justify-center text-[#cbc3d7] hover:text-[#f43f5e] hover:bg-[#3b3742] transition-colors cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[16px]">
+                            delete
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-baseline gap-1">
+                      <span
+                        className={`stitch-headline-lg ${
+                          plan.recommended ? "text-[#d0bcff]" : "text-[#10b981]"
+                        }`}
+                      >
+                        {plan.priceEur} €
+                      </span>
+                      <span className="stitch-data-mono text-[#cbc3d7]">
+                        {plan.billingCycle === "ONE_TIME" ? "único" : "/mes"}
+                      </span>
+                    </div>
+
+                    {plan.features.length > 0 && (
+                      <ul className="flex flex-col gap-2 stitch-body-md text-[#e7e0ed]">
+                        {plan.features.map((feat, fIdx) => (
+                          <li
+                            key={`feat-${idx}-${fIdx}`}
+                            className="flex items-start gap-2"
+                          >
+                            <span className="material-symbols-outlined text-[#10b981] text-[18px] shrink-0 mt-0.5">
+                              check_circle
+                            </span>
+                            <span>{feat}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
           {activeProposal.notes && (
-            <div className="px-3 py-2 rounded-md bg-[#12111d] border border-[#25213a] text-[11px] font-chat text-purple-300/75">
-              <strong className="font-mono text-purple-200">Notas:</strong>{" "}
+            <div className="px-4 py-2.5 rounded-[4px] bg-[#1d1a23] stitch-body-sm text-[#cbc3d7]">
+              <strong className="stitch-data-mono text-[#d0bcff]">Notas:</strong>{" "}
               {activeProposal.notes}
             </div>
           )}
-        </>
+        </section>
       )}
 
       {/* Modal 1: Create / Edit Proposal */}

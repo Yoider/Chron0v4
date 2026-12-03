@@ -583,10 +583,23 @@ export type MediaKind = "PHOTO" | "VIDEO" | "DOCUMENT";
 
 export type CollaboratorRole = "EDITOR" | "VIEWER";
 
+export interface ContentFolder {
+  id: string;
+  contentBlockId: string;
+  clientId: string;
+  parentId: string | null;
+  name: string;
+  color: string;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ContentAsset {
   id: string;
   contentBlockId: string;
   clientId: string;
+  folderId?: string | null;
   fileName: string;
   mimeType: string;
   mediaKind: MediaKind;
@@ -609,6 +622,7 @@ export interface ContentBlock {
   createdBy: string;
   createdAt: string;
   updatedAt: string;
+  folders?: ContentFolder[];
   assets: ContentAsset[];
   _count?: {
     assets: number;

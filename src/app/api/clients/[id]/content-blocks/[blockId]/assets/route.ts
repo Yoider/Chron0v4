@@ -5,6 +5,7 @@ import { requireClientAccess } from "@/lib/clients/clientAccess";
 import {
   uploadAssetsToBlock,
   deleteContentAsset,
+  moveContentAssetToFolder,
   serializeBlock,
 } from "@/lib/clients/contentService";
 
@@ -22,6 +23,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     const block = await prisma.contentBlock.findFirst({
       where: { id: blockId, clientId: id },
       include: {
+        folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
         assets: { orderBy: { createdAt: "desc" } },
         _count: { select: { assets: true, deliverables: true } },
       },
@@ -65,6 +67,12 @@ export async function POST(req: NextRequest, context: RouteContext) {
         ? captionRaw.trim().slice(0, 300)
         : null;
 
+    const folderIdRaw = formData.get("folderId");
+    const folderId =
+      typeof folderIdRaw === "string" && folderIdRaw.trim()
+        ? folderIdRaw.trim()
+        : null;
+
     const prepared = await Promise.all(
       rawFiles.map(async (file) => ({
         name: file.name,
@@ -79,6 +87,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       uploadedBy: user.name,
       files: prepared,
       caption,
+      folderId,
     });
 
     return NextResponse.json({ success: true, data: created }, { status: 201 });
@@ -86,6 +95,27 @@ export async function POST(req: NextRequest, context: RouteContext) {
     if (error instanceof NextResponse) return error;
     const message =
       error instanceof Error ? error.message : "No se pudieron subir los archivos";
+    return NextResponse.json({ success: false, error: message }, { status: 400 });
+  }
+}
+
+export async function PATCH(req: NextRequest, context: RouteContext) {
+  try {
+    const user = await requireAuth(req);
+    const { id, blockId } = await context.params;
+    await requireClientAccess(user, id, "WRITE");
+
+    const body = await req.json();
+    const updated = await moveContentAssetToFolder({
+      clientId: id,
+      blockId,
+      rawInput: body,
+    });
+    return NextResponse.json({ success: true, data: updated });
+  } catch (error) {
+    if (error instanceof NextResponse) return error;
+    const message =
+      error instanceof Error ? error.message : "No se pudo mover el archivo";
     return NextResponse.json({ success: false, error: message }, { status: 400 });
   }
 }

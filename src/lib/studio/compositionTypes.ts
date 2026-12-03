@@ -1,0 +1,616 @@
+import { z } from "zod";
+import type { ContentAsset } from "@/types";
+
+export const studioAspectRatioSchema = z.enum(["9:16", "16:9", "1:1"]);
+export type StudioAspectRatio = z.infer<typeof studioAspectRatioSchema>;
+
+export const studioTrackIdSchema = z.enum(["V1", "O1", "T1", "A1"]);
+export type StudioTrackId = z.infer<typeof studioTrackIdSchema>;
+
+export const studioClipKindSchema = z.enum(["video", "image", "text", "audio"]);
+export type StudioClipKind = z.infer<typeof studioClipKindSchema>;
+
+export const studioFilterSchema = z.enum([
+  "none",
+  "dark-fantasy",
+  "cinematic-warm",
+  "nocturno",
+  "bw",
+]);
+export type StudioFilterPreset = z.infer<typeof studioFilterSchema>;
+
+export const studioTransitionSchema = z.enum(["none", "fade", "zoom", "slide"]);
+export type StudioTransition = z.infer<typeof studioTransitionSchema>;
+
+export const captionPresetSchema = z.enum([
+  "reels-bone",
+  "dark-fantasy-lilac",
+  "minimal-clean",
+]);
+export type CaptionPreset = z.infer<typeof captionPresetSchema>;
+
+export const studioClipSchema = z.object({
+  id: z.string().min(1),
+  trackId: studioTrackIdSchema,
+  kind: studioClipKindSchema,
+  label: z.string().min(1).max(160),
+  assetId: z.string().nullable().optional(),
+  startSec: z.number().min(0),
+  durationSec: z.number().min(0.2).max(600),
+  trimStartSec: z.number().min(0).default(0),
+  speed: z.number().min(0.5).max(2.5).default(1),
+  volume: z.number().min(0).max(1).default(1),
+  filter: studioFilterSchema.default("none"),
+  brightness: z.number().min(0.5).max(1.5).default(1),
+  contrast: z.number().min(0.5).max(1.6).default(1),
+  saturation: z.number().min(0).max(2).default(1),
+  transitionIn: studioTransitionSchema.default("none"),
+  transitionOut: studioTransitionSchema.default("none"),
+  textContent: z.string().max(400).optional(),
+  fontSize: z.number().min(14).max(120).optional(),
+  textColor: z.string().optional(),
+  textBg: z.string().optional(),
+  yPercent: z.number().min(5).max(95).optional(),
+});
+
+export type StudioClip = z.infer<typeof studioClipSchema>;
+
+export const studioTrackSchema = z.object({
+  id: studioTrackIdSchema,
+  name: z.string(),
+  muted: z.boolean().default(false),
+  locked: z.boolean().default(false),
+  clips: z.array(studioClipSchema),
+});
+
+export type StudioTrack = z.infer<typeof studioTrackSchema>;
+
+export const studioBrandStyleSchema = z.object({
+  primaryColor: z.string().default("#1b082d"),
+  accentColor: z.string().default("#d7bdec"),
+  tertiaryColor: z.string().default("#d1c5b6"),
+  fontFamily: z.string().default("Silkscreen"),
+  captionPreset: captionPresetSchema.default("dark-fantasy-lilac"),
+  defaultFilter: studioFilterSchema.default("dark-fantasy"),
+  brightness: z.number().min(0.5).max(1.5).default(1),
+  contrast: z.number().min(0.5).max(1.6).default(1.06),
+  saturation: z.number().min(0).max(2).default(0.95),
+});
+
+export type StudioBrandStyle = z.infer<typeof studioBrandStyleSchema>;
+
+export const studioCompositionSchema = z.object({
+  meta: z.object({
+    title: z.string().min(1).max(160),
+    aspectRatio: studioAspectRatioSchema.default("9:16"),
+    width: z.number().int().positive().default(1080),
+    height: z.number().int().positive().default(1920),
+    fps: z.number().int().min(15).max(60).default(30),
+    background: z.string().default("#07050c"),
+  }),
+  brandStyle: studioBrandStyleSchema,
+  tracks: z.array(studioTrackSchema).length(4),
+});
+
+export type StudioComposition = z.infer<typeof studioCompositionSchema>;
+
+export interface StudioBrandboardDto {
+  id?: string;
+  clientId: string;
+  primaryColor: string;
+  accentColor: string;
+  tertiaryColor: string;
+  fontFamily: string;
+  captionStyleJson: string;
+  defaultFilter: string;
+  pacingPreset: string;
+  watermarkAssetId: string | null;
+  stylePrompt: string | null;
+}
+
+export interface StudioOperationResult {
+  composition: StudioComposition;
+  appliedLabels: string[];
+  affectedClipIds: string[];
+}
+
+export function getAspectDimensions(ratio: StudioAspectRatio): {
+  width: number;
+  height: number;
+} {
+  switch (ratio) {
+    case "16:9":
+      return { width: 1920, height: 1080 };
+    case "1:1":
+      return { width: 1080, height: 1080 };
+    default:
+      return { width: 1080, height: 1920 };
+  }
+}
+
+export function roundSec(value: number): number {
+  return Math.max(0, Math.round(value * 100) / 100);
+}
+
+export function makeClipId(prefix = "clip"): string {
+  return `${prefix}_${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function parseCaptionPresetFromBrandboard(
+  captionStyleJson?: string | null
+): CaptionPreset {
+  if (!captionStyleJson) return "dark-fantasy-lilac";
+  try {
+    const parsed = JSON.parse(captionStyleJson) as { preset?: string };
+    const safe = captionPresetSchema.safeParse(parsed?.preset);
+    if (safe.success) return safe.data;
+  } catch {
+    // ignore malformed json
+  }
+  return "dark-fantasy-lilac";
+}
+
+export function createDefaultComposition(
+  title: string,
+  assets: ContentAsset[],
+  brandboard?: Partial<StudioBrandboardDto> | null
+): StudioComposition {
+  const defaultFilterSafe = studioFilterSchema.safeParse(
+    brandboard?.defaultFilter ?? "dark-fantasy"
+  );
+  const captionPreset = parseCaptionPresetFromBrandboard(
+    brandboard?.captionStyleJson
+  );
+
+  const primaryClips: StudioClip[] = [];
+  let cursor = 0;
+  const mediaAssets = assets.slice(0, 4);
+
+  for (const a of mediaAssets) {
+    const dur = a.mediaKind === "VIDEO" ? 4.5 : 3;
+    primaryClips.push({
+      id: makeClipId("v"),
+      trackId: "V1",
+      kind: a.mediaKind === "VIDEO" ? "video" : "image",
+      label: a.fileName,
+      assetId: a.id,
+      startSec: roundSec(cursor),
+      durationSec: dur,
+      trimStartSec: 0,
+      speed: 1,
+      volume: 1,
+      filter: defaultFilterSafe.success ? defaultFilterSafe.data : "dark-fantasy",
+      brightness: 1,
+      contrast: 1.04,
+      saturation: 0.96,
+      transitionIn: cursor === 0 ? "fade" : "none",
+      transitionOut: "none",
+    });
+    cursor += dur;
+  }
+
+  return {
+    meta: {
+      title: title || "Nuevo Proyecto Studio",
+      aspectRatio: "9:16",
+      width: 1080,
+      height: 1920,
+      fps: 30,
+      background: "#07050c",
+    },
+    brandStyle: {
+      primaryColor: brandboard?.primaryColor ?? "#1b082d",
+      accentColor: brandboard?.accentColor ?? "#d7bdec",
+      tertiaryColor: brandboard?.tertiaryColor ?? "#d1c5b6",
+      fontFamily: brandboard?.fontFamily ?? "Silkscreen",
+      captionPreset,
+      defaultFilter: defaultFilterSafe.success
+        ? defaultFilterSafe.data
+        : "dark-fantasy",
+      brightness: 1,
+      contrast: 1.06,
+      saturation: 0.95,
+    },
+    tracks: [
+      { id: "V1", name: "V1 Vídeo", muted: false, locked: false, clips: primaryClips },
+      { id: "O1", name: "O1 Capas/Fotos", muted: false, locked: false, clips: [] },
+      { id: "T1", name: "T1 Subtítulos", muted: false, locked: false, clips: [] },
+      { id: "A1", name: "A1 Audio", muted: false, locked: false, clips: [] },
+    ],
+  };
+}
+
+export function getCompositionDuration(comp: StudioComposition): number {
+  let maxEnd = 0;
+  for (const t of comp.tracks) {
+    for (const c of t.clips) {
+      const end = c.startSec + c.durationSec;
+      if (end > maxEnd) maxEnd = end;
+    }
+  }
+  return Math.max(5, roundSec(maxEnd));
+}
+
+export function getCssFilterForClip(clip: StudioClip): string {
+  const parts: string[] = [];
+  let b = clip.brightness ?? 1;
+  let c = clip.contrast ?? 1;
+  let s = clip.saturation ?? 1;
+
+  switch (clip.filter) {
+    case "dark-fantasy":
+      b *= 0.94;
+      c *= 1.15;
+      s *= 0.85;
+      parts.push("sepia(0.12)", "hue-rotate(250deg)");
+      break;
+    case "cinematic-warm":
+      c *= 1.1;
+      s *= 1.12;
+      parts.push("sepia(0.18)");
+      break;
+    case "nocturno":
+      b *= 0.88;
+      c *= 1.24;
+      s *= 0.78;
+      break;
+    case "bw":
+      s = 0;
+      c *= 1.18;
+      break;
+    default:
+      break;
+  }
+
+  parts.unshift(
+    `brightness(${b.toFixed(2)})`,
+    `contrast(${c.toFixed(2)})`,
+    `saturate(${s.toFixed(2)})`
+  );
+  return parts.join(" ");
+}
+
+export type StudioOperation =
+  | {
+      type: "add_clip_to_track";
+      assetId: string;
+      label: string;
+      kind: "video" | "image" | "audio";
+      trackId?: StudioTrackId;
+      startSec?: number;
+      durationSec?: number;
+    }
+  | {
+      type: "trim_clip";
+      clipId: string;
+      trimStartSec?: number;
+      durationSec?: number;
+      startSec?: number;
+    }
+  | {
+      type: "split_clip";
+      clipId: string;
+      atSec: number;
+    }
+  | {
+      type: "set_clip_effects";
+      clipId: string;
+      filter?: StudioFilterPreset;
+      speed?: number;
+      volume?: number;
+      brightness?: number;
+      contrast?: number;
+      saturation?: number;
+      transitionIn?: StudioTransition;
+      transitionOut?: StudioTransition;
+    }
+  | {
+      type: "add_text_overlay";
+      text: string;
+      startSec?: number;
+      durationSec?: number;
+      yPercent?: number;
+      fontSize?: number;
+      stylePreset?: CaptionPreset;
+    }
+  | {
+      type: "apply_brandboard_style";
+      brandStyle?: Partial<StudioBrandStyle>;
+    }
+  | {
+      type: "set_aspect_ratio";
+      aspectRatio: StudioAspectRatio;
+    }
+  | {
+      type: "remove_clip";
+      clipId: string;
+    }
+  | {
+      type: "auto_montage";
+      targetDurationSec?: number;
+      assets: ContentAsset[];
+    };
+
+export function cloneComposition(comp: StudioComposition): StudioComposition {
+  return JSON.parse(JSON.stringify(comp)) as StudioComposition;
+}
+
+export function getPresetTextColors(
+  preset: CaptionPreset,
+  brand: StudioBrandStyle
+): { textColor: string; textBg: string } {
+  if (preset === "reels-bone") {
+    return { textColor: "#161109", textBg: brand.tertiaryColor || "#d1c5b6" };
+  }
+  if (preset === "minimal-clean") {
+    return { textColor: "#e7e0ec", textBg: "rgba(7, 5, 12, 0.72)" };
+  }
+  return {
+    textColor: brand.accentColor || "#d7bdec",
+    textBg: brand.primaryColor || "#1b082d",
+  };
+}
+
+export function applyStudioOperation(
+  inputComp: StudioComposition,
+  op: StudioOperation
+): StudioOperationResult {
+  const comp = cloneComposition(inputComp);
+  const appliedLabels: string[] = [];
+  const affectedClipIds: string[] = [];
+
+  const findTrackEnd = (trackId: StudioTrackId): number => {
+    const t = comp.tracks.find((tr) => tr.id === trackId);
+    if (!t || t.clips.length === 0) return 0;
+    return roundSec(
+      Math.max(...t.clips.map((c) => c.startSec + c.durationSec))
+    );
+  };
+
+  switch (op.type) {
+    case "set_aspect_ratio": {
+      const dims = getAspectDimensions(op.aspectRatio);
+      comp.meta.aspectRatio = op.aspectRatio;
+      comp.meta.width = dims.width;
+      comp.meta.height = dims.height;
+      appliedLabels.push(`Formato cambiado a ${op.aspectRatio}`);
+      break;
+    }
+
+    case "add_clip_to_track": {
+      const targetTrackId: StudioTrackId =
+        op.trackId ??
+        (op.kind === "audio" ? "A1" : op.kind === "image" ? "V1" : "V1");
+      const track = comp.tracks.find((tr) => tr.id === targetTrackId);
+      if (track) {
+        const start =
+          op.startSec !== undefined
+            ? roundSec(op.startSec)
+            : findTrackEnd(targetTrackId);
+        const clip: StudioClip = {
+          id: makeClipId(targetTrackId.toLowerCase()),
+          trackId: targetTrackId,
+          kind: op.kind,
+          label: op.label,
+          assetId: op.assetId,
+          startSec: start,
+          durationSec: roundSec(Math.max(0.5, op.durationSec ?? 4)),
+          trimStartSec: 0,
+          speed: 1,
+          volume: 1,
+          filter: comp.brandStyle.defaultFilter,
+          brightness: comp.brandStyle.brightness,
+          contrast: comp.brandStyle.contrast,
+          saturation: comp.brandStyle.saturation,
+          transitionIn: "none",
+          transitionOut: "none",
+        };
+        track.clips.push(clip);
+        affectedClipIds.push(clip.id);
+        appliedLabels.push(`Añadido "${op.label}" a ${targetTrackId}`);
+      }
+      break;
+    }
+
+    case "trim_clip": {
+      for (const tr of comp.tracks) {
+        const clip = tr.clips.find((c) => c.id === op.clipId);
+        if (clip) {
+          if (op.trimStartSec !== undefined) {
+            clip.trimStartSec = roundSec(op.trimStartSec);
+          }
+          if (op.durationSec !== undefined) {
+            clip.durationSec = roundSec(Math.max(0.3, op.durationSec));
+          }
+          if (op.startSec !== undefined) {
+            clip.startSec = roundSec(op.startSec);
+          }
+          affectedClipIds.push(clip.id);
+          appliedLabels.push(
+            `Recortado "${clip.label}" (${clip.durationSec}s)`
+          );
+          break;
+        }
+      }
+      break;
+    }
+
+    case "split_clip": {
+      for (const tr of comp.tracks) {
+        const idx = tr.clips.findIndex((c) => c.id === op.clipId);
+        if (idx !== -1) {
+          const orig = tr.clips[idx];
+          const offset = roundSec(op.atSec - orig.startSec);
+          if (offset >= 0.25 && offset <= orig.durationSec - 0.25) {
+            const firstDur = offset;
+            const secondDur = roundSec(orig.durationSec - offset);
+            const secondClip: StudioClip = {
+              ...orig,
+              id: makeClipId(tr.id.toLowerCase()),
+              startSec: roundSec(op.atSec),
+              durationSec: secondDur,
+              trimStartSec: roundSec(orig.trimStartSec + offset * orig.speed),
+            };
+            orig.durationSec = firstDur;
+            tr.clips.splice(idx + 1, 0, secondClip);
+            affectedClipIds.push(orig.id, secondClip.id);
+            appliedLabels.push(
+              `Dividido "${orig.label}" en ${roundSec(op.atSec)}s`
+            );
+          }
+          break;
+        }
+      }
+      break;
+    }
+
+    case "set_clip_effects": {
+      for (const tr of comp.tracks) {
+        const clip = tr.clips.find((c) => c.id === op.clipId);
+        if (clip) {
+          if (op.filter !== undefined) clip.filter = op.filter;
+          if (op.speed !== undefined) clip.speed = Math.min(2.5, Math.max(0.5, op.speed));
+          if (op.volume !== undefined) clip.volume = Math.min(1, Math.max(0, op.volume));
+          if (op.brightness !== undefined) clip.brightness = op.brightness;
+          if (op.contrast !== undefined) clip.contrast = op.contrast;
+          if (op.saturation !== undefined) clip.saturation = op.saturation;
+          if (op.transitionIn !== undefined) clip.transitionIn = op.transitionIn;
+          if (op.transitionOut !== undefined) clip.transitionOut = op.transitionOut;
+          affectedClipIds.push(clip.id);
+          appliedLabels.push(`Actualizados efectos en "${clip.label}"`);
+          break;
+        }
+      }
+      break;
+    }
+
+    case "add_text_overlay": {
+      const tTrack = comp.tracks.find((tr) => tr.id === "T1");
+      if (tTrack) {
+        const preset = op.stylePreset ?? comp.brandStyle.captionPreset;
+        const colors = getPresetTextColors(preset, comp.brandStyle);
+        const start =
+          op.startSec !== undefined
+            ? roundSec(op.startSec)
+            : findTrackEnd("T1");
+        const clip: StudioClip = {
+          id: makeClipId("txt"),
+          trackId: "T1",
+          kind: "text",
+          label: op.text.slice(0, 28),
+          assetId: null,
+          startSec: start,
+          durationSec: roundSec(Math.max(0.5, op.durationSec ?? 3.5)),
+          trimStartSec: 0,
+          speed: 1,
+          volume: 1,
+          filter: "none",
+          brightness: 1,
+          contrast: 1,
+          saturation: 1,
+          transitionIn: "fade",
+          transitionOut: "fade",
+          textContent: op.text,
+          fontSize: op.fontSize ?? 34,
+          textColor: colors.textColor,
+          textBg: colors.textBg,
+          yPercent: op.yPercent ?? 76,
+        };
+        tTrack.clips.push(clip);
+        affectedClipIds.push(clip.id);
+        appliedLabels.push(`Subtítulo añadido: "${op.text.slice(0, 32)}"`);
+      }
+      break;
+    }
+
+    case "apply_brandboard_style": {
+      if (op.brandStyle) {
+        comp.brandStyle = { ...comp.brandStyle, ...op.brandStyle };
+      }
+      const colors = getPresetTextColors(
+        comp.brandStyle.captionPreset,
+        comp.brandStyle
+      );
+      for (const tr of comp.tracks) {
+        for (const clip of tr.clips) {
+          if (clip.kind === "video" || clip.kind === "image") {
+            clip.filter = comp.brandStyle.defaultFilter;
+            clip.brightness = comp.brandStyle.brightness;
+            clip.contrast = comp.brandStyle.contrast;
+            clip.saturation = comp.brandStyle.saturation;
+            affectedClipIds.push(clip.id);
+          } else if (clip.kind === "text") {
+            clip.textColor = colors.textColor;
+            clip.textBg = colors.textBg;
+            affectedClipIds.push(clip.id);
+          }
+        }
+      }
+      appliedLabels.push(
+        `Aplicado Brandboard (${comp.brandStyle.defaultFilter})`
+      );
+      break;
+    }
+
+    case "remove_clip": {
+      for (const tr of comp.tracks) {
+        const before = tr.clips.length;
+        tr.clips = tr.clips.filter((c) => c.id !== op.clipId);
+        if (tr.clips.length !== before) {
+          affectedClipIds.push(op.clipId);
+          appliedLabels.push(`Eliminado clip ${op.clipId}`);
+          break;
+        }
+      }
+      break;
+    }
+
+    case "auto_montage": {
+      const targetDur = Math.max(4, Math.min(60, op.targetDurationSec ?? 15));
+      const usable = op.assets.filter(
+        (a) => a.mediaKind === "VIDEO" || a.mediaKind === "PHOTO"
+      );
+      const vTrack = comp.tracks.find((tr) => tr.id === "V1");
+      if (vTrack && usable.length > 0) {
+        const perClip = roundSec(
+          Math.max(1.2, Math.min(4.5, targetDur / usable.length))
+        );
+        let cursor = 0;
+        const newClips: StudioClip[] = [];
+        for (const asset of usable) {
+          if (cursor >= targetDur) break;
+          const dur = Math.min(perClip, roundSec(targetDur - cursor));
+          if (dur < 0.6) break;
+          const clip: StudioClip = {
+            id: makeClipId("v"),
+            trackId: "V1",
+            kind: asset.mediaKind === "VIDEO" ? "video" : "image",
+            label: asset.fileName,
+            assetId: asset.id,
+            startSec: roundSec(cursor),
+            durationSec: roundSec(dur),
+            trimStartSec: 0,
+            speed: 1,
+            volume: 1,
+            filter: comp.brandStyle.defaultFilter,
+            brightness: comp.brandStyle.brightness,
+            contrast: comp.brandStyle.contrast,
+            saturation: comp.brandStyle.saturation,
+            transitionIn: cursor === 0 ? "fade" : "none",
+            transitionOut: "none",
+          };
+          newClips.push(clip);
+          affectedClipIds.push(clip.id);
+          cursor += dur;
+        }
+        vTrack.clips = newClips;
+        appliedLabels.push(
+          `Montaje automático (${newClips.length} clips · ${roundSec(cursor)}s)`
+        );
+      }
+      break;
+    }
+  }
+
+  return { composition: comp, appliedLabels, affectedClipIds };
+}

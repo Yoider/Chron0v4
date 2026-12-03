@@ -537,7 +537,10 @@ model Client {
   webSources      WebSource[]
   timeBlocks      TimeBlock[]
   contentBlocks   ContentBlock[]
+  contentFolders  ContentFolder[]
   contentAssets   ContentAsset[]
+  videoProjects   VideoProject[]
+  brandboard      ClientBrandboard?
   shareAccesses   ClientShareAccess[]
   // Registered user access (multi-user sharing between team members)
   userAccesses    ClientUserAccess[]
@@ -589,41 +592,102 @@ model ClientDeliverable {
 }
 
 model ContentBlock {
-  id           String              @id @default(uuid())
-  clientId     String
-  client       Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
-  title        String
-  startDate    String
-  endDate      String
-  color        String              @default("#8b5cf6")
-  status       ContentBlockStatus  @default(PLANNED)
-  notes        String?             @db.Text
-  createdBy    String              @default("Yoider")
-  assets       ContentAsset[]
-  deliverables ClientDeliverable[]
-  createdAt    DateTime            @default(now())
-  updatedAt    DateTime            @updatedAt
+  id            String              @id @default(uuid())
+  clientId      String
+  client        Client              @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title         String
+  startDate     String
+  endDate       String
+  color         String              @default("#8b5cf6")
+  status        ContentBlockStatus  @default(PLANNED)
+  notes         String?             @db.Text
+  createdBy     String              @default("Yoider")
+  folders       ContentFolder[]
+  assets        ContentAsset[]
+  videoProjects VideoProject[]
+  deliverables  ClientDeliverable[]
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
 
   @@index([clientId, startDate, endDate])
 }
 
-model ContentAsset {
-  id             String       @id @default(uuid())
+model ContentFolder {
+  id             String          @id @default(uuid())
   contentBlockId String
-  contentBlock   ContentBlock @relation(fields: [contentBlockId], references: [id], onDelete: Cascade)
+  contentBlock   ContentBlock    @relation(fields: [contentBlockId], references: [id], onDelete: Cascade)
   clientId       String
-  client         Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  client         Client          @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  parentId       String?
+  parent         ContentFolder?  @relation("FolderHierarchy", fields: [parentId], references: [id], onDelete: SetNull)
+  children       ContentFolder[] @relation("FolderHierarchy")
+  name           String
+  color          String          @default("#d7bdec")
+  createdBy      String          @default("Yoider")
+  assets         ContentAsset[]
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  @@index([contentBlockId, parentId])
+  @@index([clientId])
+}
+
+model ContentAsset {
+  id             String         @id @default(uuid())
+  contentBlockId String
+  contentBlock   ContentBlock   @relation(fields: [contentBlockId], references: [id], onDelete: Cascade)
+  clientId       String
+  client         Client         @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  folderId       String?
+  folder         ContentFolder? @relation(fields: [folderId], references: [id], onDelete: SetNull)
   fileName       String
   mimeType       String
-  mediaKind      MediaKind    @default(PHOTO)
+  mediaKind      MediaKind      @default(PHOTO)
   sizeBytes      Int
   storagePath    String
-  uploadedBy     String       @default("Yoider")
+  uploadedBy     String         @default("Yoider")
   caption        String?
-  createdAt      DateTime     @default(now())
+  createdAt      DateTime       @default(now())
 
   @@index([contentBlockId, createdAt])
   @@index([clientId])
+  @@index([folderId])
+}
+
+model VideoProject {
+  id                String       @id @default(uuid())
+  contentBlockId    String
+  contentBlock      ContentBlock @relation(fields: [contentBlockId], references: [id], onDelete: Cascade)
+  clientId          String
+  client            Client       @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  title             String
+  aspectRatio       String       @default("9:16")
+  fps               Int          @default(30)
+  compositionJson   String       @db.Text
+  lastExportAssetId String?
+  createdBy         String       @default("Yoider")
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  @@index([contentBlockId])
+  @@index([clientId])
+}
+
+model ClientBrandboard {
+  id               String   @id @default(uuid())
+  clientId         String   @unique
+  client           Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  primaryColor     String   @default("#1b082d")
+  accentColor      String   @default("#d7bdec")
+  tertiaryColor    String   @default("#d1c5b6")
+  fontFamily       String   @default("Silkscreen")
+  captionStyleJson String   @db.Text @default("{}")
+  defaultFilter    String   @default("dark-fantasy")
+  pacingPreset     String   @default("reels-fast")
+  watermarkAssetId String?
+  stylePrompt      String?  @db.Text
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 }
 
 model ClientShareAccess {

@@ -2,14 +2,8 @@
 
 import React, { useMemo, useState } from "react";
 import {
-  CalendarDays,
-  ChevronLeft,
-  ChevronRight,
   Edit3,
-  Film,
   FolderOpen,
-  Image as ImageIcon,
-  Plus,
   Trash2,
   X,
 } from "lucide-react";
@@ -158,6 +152,14 @@ export const ContentCalendarBoard: React.FC<ContentCalendarBoardProps> = ({
     () => buildMonthGrid(viewYear, viewMonth),
     [viewYear, viewMonth]
   );
+
+  const weeks = useMemo(() => {
+    const grouped: CalendarCell[][] = [];
+    for (let i = 0; i < cells.length; i += 7) {
+      grouped.push(cells.slice(i, i + 7));
+    }
+    return grouped;
+  }, [cells]);
 
   const sortedBlocks = useMemo(() => {
     return [...blocks].sort((a, b) => {
@@ -362,7 +364,7 @@ export const ContentCalendarBoard: React.FC<ContentCalendarBoardProps> = ({
 
   return (
     <div
-      className="space-y-4 select-none"
+      className="flex flex-col gap-6 select-none"
       onPointerLeave={() => {
         if (dragAnchor) {
           setDragAnchor(null);
@@ -370,213 +372,276 @@ export const ContentCalendarBoard: React.FC<ContentCalendarBoardProps> = ({
         }
       }}
     >
-      {/* Calendar Header Controls */}
-      <div className="bg-[#131220] border-2 border-[#2d2848] rounded-md shadow-[3px_3px_0_#07070c] p-3 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="flex items-center gap-2">
-          <div className="inline-flex items-center bg-[#0d0c16] border border-[#322d4d] rounded-sm">
+      {/* Stitch Protagonist Monthly Board Container */}
+      <section className="flex flex-col gap-4 bg-[#1d1a23] p-6 rounded-[8px] shadow-[3px_3px_0px_#08080d]">
+        {/* Month Header */}
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => stepMonth(-1)}
               aria-label="Mes anterior"
-              className="p-1.5 text-purple-300 hover:text-white cursor-pointer"
+              className="w-8 h-8 flex items-center justify-center rounded-[2px] bg-[#2c2832] text-[#e7e0ed] hover:bg-[#3b3742] shadow-[2px_2px_0px_#06060a] transition-colors cursor-pointer"
             >
-              <ChevronLeft className="w-4 h-4" />
+              <span className="material-symbols-outlined text-[18px]">
+                chevron_left
+              </span>
             </button>
-            <span className="px-2.5 font-silk text-[11px] sm:text-xs text-white uppercase min-w-[140px] text-center">
+            <h2 className="stitch-headline-md uppercase text-[#e7e0ed] tracking-wide px-2">
               {formatMonthLabelEs(viewYear, viewMonth)}
-            </span>
+            </h2>
             <button
               type="button"
               onClick={() => stepMonth(1)}
               aria-label="Mes siguiente"
-              className="p-1.5 text-purple-300 hover:text-white cursor-pointer"
+              className="w-8 h-8 flex items-center justify-center rounded-[2px] bg-[#2c2832] text-[#e7e0ed] hover:bg-[#3b3742] shadow-[2px_2px_0px_#06060a] transition-colors cursor-pointer"
             >
-              <ChevronRight className="w-4 h-4" />
+              <span className="material-symbols-outlined text-[18px]">
+                chevron_right
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={jumpToToday}
+              className="ml-2 px-4 py-1.5 rounded-[2px] bg-[#211e27] text-[#cbc3d7] hover:text-[#e7e0ed] hover:bg-[#2c2832] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] transition-colors cursor-pointer"
+            >
+              Hoy
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={jumpToToday}
-            className="px-2.5 py-1.5 rounded-sm bg-[#161425] border border-[#342e52] font-mono text-[11px] text-purple-200 hover:text-white cursor-pointer"
-          >
-            Hoy
-          </button>
-        </div>
+          <div className="flex flex-wrap items-center gap-4">
+            {clickAnchor ? (
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-[2px] bg-[#4cd7f6]/15 text-[11px] stitch-data-mono text-[#4cd7f6]">
+                <span>
+                  Inicio {formatDayShortEs(clickAnchor)} · elige día fin
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openCreateModalForRange(clickAnchor, clickAnchor)}
+                  className="underline text-[#e7e0ed] cursor-pointer"
+                >
+                  Solo este día
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setClickAnchor(null)}
+                  aria-label="Cancelar selección"
+                  className="text-[#f43f5e] hover:text-white cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ) : (
+              !readOnly && (
+                <span className="stitch-body-sm text-[#cbc3d7] hidden sm:inline">
+                  Arrastra o haz clic en 2 días para crear una carpeta
+                </span>
+              )
+            )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          {clickAnchor ? (
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-sm bg-cyan-950/50 border border-cyan-400/60 text-[11px] font-mono text-cyan-200">
-              <span>
-                Inicio {formatDayShortEs(clickAnchor)} · elige día fin
-              </span>
+            {!readOnly && (
               <button
                 type="button"
-                onClick={() => openCreateModalForRange(clickAnchor, clickAnchor)}
-                className="underline text-white cursor-pointer"
+                onClick={() => openCreateModalForRange(todayIso, todayIso)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#4cd7f6] hover:bg-[#acedff] text-[#003640] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] transition-colors cursor-pointer"
               >
-                Solo este día
+                <span>+ Nuevo bloque</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setClickAnchor(null)}
-                aria-label="Cancelar selección"
-                className="text-rose-300 hover:text-white cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ) : (
-            !readOnly && (
-              <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-chat text-purple-300/75">
-                <CalendarDays className="w-3.5 h-3.5 text-cyan-300" />
-                Arrastra o haz clic en 2 días para crear una carpeta semanal
-              </span>
-            )
-          )}
-
-          {!readOnly && (
-            <button
-              type="button"
-              onClick={() => openCreateModalForRange(todayIso, todayIso)}
-              className="px-2.5 py-1.5 rounded-sm bg-[#16272e] border border-cyan-500/60 shadow-[2px_2px_0_#07070c] font-silk text-[10px] text-cyan-200 hover:text-white hover:border-cyan-300 inline-flex items-center gap-1.5 cursor-pointer"
-            >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Nuevo bloque</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Monthly Calendar Grid */}
-      <div className="bg-[#11101b] border-2 border-[#342e52] rounded-md shadow-[4px_4px_0_#07070c] overflow-hidden">
-        <div className="grid grid-cols-7 border-b border-[#2b2644] bg-[#161425]">
-          {WEEKDAY_HEADERS.map((label) => (
-            <div
-              key={label}
-              className="py-2 text-center font-silk text-[10px] text-purple-300 uppercase tracking-wider border-r last:border-r-0 border-[#242038]"
-            >
-              {label}
-            </div>
-          ))}
+            )}
+          </div>
         </div>
 
-        <div className="grid grid-cols-7">
-          {cells.map((cell, idx) => {
-            const isToday = cell.iso === todayIso;
-            const isSelected =
-              highlightedRange !== null &&
-              cell.iso >= highlightedRange[0] &&
-              cell.iso <= highlightedRange[1];
-
-            const dayBlocks = blocksInMonth.filter(
-              (b) => b.startDate <= cell.iso && cell.iso <= b.endDate
-            );
-            const isMondayColumn = idx % 7 === 0;
-
-            return (
+        {/* 7-Column Stitch Tonal Grid */}
+        <div className="flex flex-col gap-1.5">
+          {/* Weekday Headers */}
+          <div className="grid grid-cols-7 gap-1.5 pb-1">
+            {WEEKDAY_HEADERS.map((label, idx) => (
               <div
-                key={cell.iso}
-                onPointerDown={() => handleCellPointerDown(cell.iso)}
-                onPointerEnter={() => {
-                  if (dragAnchor) setDragHover(cell.iso);
-                }}
-                onPointerUp={() => handleCellPointerUp(cell.iso)}
-                className={`min-h-[88px] sm:min-h-[104px] p-1 border-r border-b border-[#221f35] flex flex-col gap-1 transition-colors relative ${
-                  !readOnly ? "cursor-pointer" : ""
-                } ${
-                  isSelected
-                    ? "bg-cyan-500/15 ring-1 ring-inset ring-cyan-400/70"
-                    : cell.inCurrentMonth
-                      ? "bg-[#11101b] hover:bg-[#171527]"
-                      : "bg-[#0b0a12] opacity-60 hover:opacity-85"
+                key={label}
+                className={`text-center stitch-label-micro uppercase py-1 ${
+                  idx >= 5 ? "text-[#4cd7f6]" : "text-[#cbc3d7]"
                 }`}
               >
-                {/* Day Header Row */}
-                <div className="flex items-center justify-between px-1 pt-0.5">
-                  <span
-                    className={`font-mono text-[11px] leading-none px-1.5 py-0.5 rounded-sm ${
-                      isToday
-                        ? "bg-cyan-500/25 border border-cyan-400 text-cyan-200 font-bold"
-                        : cell.inCurrentMonth
-                          ? "text-purple-100"
-                          : "text-purple-400/60"
-                    }`}
-                  >
-                    {cell.dayNumber}
-                  </span>
-                </div>
+                {label}
+              </div>
+            ))}
+          </div>
 
-                {/* Block Strips inside day */}
-                <div className="space-y-1 flex-1 overflow-hidden">
-                  {dayBlocks.slice(0, 3).map((block) => {
-                    const isStart = block.startDate === cell.iso;
-                    const isEnd = block.endDate === cell.iso;
-                    const showText = isStart || isMondayColumn;
-                    const counts = countAssetsByKind(block);
+          {/* Weekly Rows */}
+          <div className="flex flex-col gap-1.5">
+            {weeks.map((weekCells, wIdx) => {
+              const weekStart = weekCells[0]?.iso ?? "";
+              const weekEnd = weekCells[6]?.iso ?? "";
+              const weekBlocks = blocksInMonth.filter(
+                (b) => b.startDate <= weekEnd && b.endDate >= weekStart
+              );
+              const visibleWeekBlocks = weekBlocks.slice(0, 3);
+              const minRowHeight = Math.max(
+                96,
+                44 + visibleWeekBlocks.length * 36
+              );
+
+              return (
+                <div
+                  key={`week-${wIdx}-${weekStart}`}
+                  className="relative grid grid-cols-7 gap-1.5"
+                >
+                  {/* Day Cells */}
+                  {weekCells.map((cell) => {
+                    const isToday = cell.iso === todayIso;
+                    const isSelected =
+                      highlightedRange !== null &&
+                      cell.iso >= highlightedRange[0] &&
+                      cell.iso <= highlightedRange[1];
 
                     return (
-                      <button
-                        key={block.id}
-                        type="button"
-                        onPointerDown={(e) => e.stopPropagation()}
-                        onPointerUp={(e) => e.stopPropagation()}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          sound.playClick();
-                          setConfirmDeleteId(null);
-                          setActionBlockId(block.id);
+                      <div
+                        key={cell.iso}
+                        style={{ minHeight: `${minRowHeight}px` }}
+                        onPointerDown={() => handleCellPointerDown(cell.iso)}
+                        onPointerEnter={() => {
+                          if (dragAnchor) setDragHover(cell.iso);
                         }}
-                        title={`${block.title} (${formatDayShortEs(block.startDate)} – ${formatDayShortEs(block.endDate)})`}
-                        style={{
-                          borderColor: `${block.color}aa`,
-                          backgroundColor: `${block.color}24`,
-                        }}
-                        className={`w-full text-left border px-1.5 py-0.5 min-h-[22px] flex items-center justify-between gap-1 text-[10px] font-mono text-white hover:brightness-125 transition-all cursor-pointer ${
-                          isStart ? "rounded-l-sm" : "border-l-0 -ml-1 pl-2"
-                        } ${isEnd ? "rounded-r-sm" : "border-r-0 -mr-1 pr-2"}`}
+                        onPointerUp={() => handleCellPointerUp(cell.iso)}
+                        className={`rounded-[2px] p-2 flex flex-col justify-between transition-colors relative ${
+                          !readOnly ? "cursor-pointer" : ""
+                        } ${
+                          isSelected
+                            ? "bg-[#4cd7f6]/20 ring-1 ring-inset ring-[#4cd7f6]"
+                            : cell.inCurrentMonth
+                              ? `bg-[#211e27] hover:bg-[#2c2832] ${
+                                  isToday ? "ring-1 ring-[#4cd7f6]/75" : ""
+                                }`
+                              : "bg-[#0f0d15]/60 opacity-45 hover:opacity-75"
+                        }`}
                       >
-                        {showText ? (
-                          <span className="truncate font-semibold flex items-center gap-1">
-                            <span
-                              className="w-1.5 h-1.5 rounded-none flex-shrink-0"
-                              style={{ backgroundColor: block.color }}
-                            />
-                            <span className="truncate">{block.title}</span>
+                        <div className="flex items-center justify-between">
+                          <span
+                            className={`stitch-data-mono leading-none ${
+                              isToday
+                                ? "px-1.5 py-0.5 rounded-[2px] bg-[#4cd7f6]/20 text-[#4cd7f6] font-bold"
+                                : cell.inCurrentMonth
+                                  ? "text-[#e7e0ed]"
+                                  : "text-[#cbc3d7]/70"
+                            }`}
+                          >
+                            {cell.dayNumber}
                           </span>
-                        ) : (
-                          <span className="opacity-0 select-none">·</span>
-                        )}
-
-                        {(isEnd || showText) && (counts.images > 0 || counts.videos > 0) && (
-                          <span className="hidden sm:inline-flex items-center gap-1 text-[9px] text-purple-100/90 flex-shrink-0">
-                            {counts.images > 0 && <span>📷{counts.images}</span>}
-                            {counts.videos > 0 && <span>🎬{counts.videos}</span>}
-                          </span>
-                        )}
-                      </button>
+                        </div>
+                      </div>
                     );
                   })}
 
-                  {dayBlocks.length > 3 && (
-                    <span className="block px-1 text-[9px] font-mono text-cyan-300">
-                      +{dayBlocks.length - 3} más
-                    </span>
+                  {/* Continuous Spanning Week Ribbons Overlay */}
+                  {visibleWeekBlocks.length > 0 && (
+                    <div className="pointer-events-none absolute inset-x-0 bottom-2 px-0 space-y-1 z-10">
+                      {visibleWeekBlocks.map((block) => {
+                        const rawStart =
+                          block.startDate <= weekStart
+                            ? 0
+                            : weekCells.findIndex(
+                                (c) => c.iso === block.startDate
+                              );
+                        const rawEnd =
+                          block.endDate >= weekEnd
+                            ? 6
+                            : weekCells.findIndex((c) => c.iso === block.endDate);
+                        const startCol = Math.max(
+                          0,
+                          rawStart === -1 ? 0 : rawStart
+                        );
+                        const endCol = Math.max(
+                          startCol,
+                          rawEnd === -1 ? 6 : rawEnd
+                        );
+                        const span = endCol - startCol + 1;
+                        const counts = countAssetsByKind(block);
+                        const continuesLeft = block.startDate < weekStart;
+                        const continuesRight = block.endDate > weekEnd;
+
+                        return (
+                          <div
+                            key={`${block.id}-w${wIdx}`}
+                            className="grid grid-cols-7 gap-1.5"
+                          >
+                            <button
+                              type="button"
+                              onPointerDown={(e) => e.stopPropagation()}
+                              onPointerUp={(e) => e.stopPropagation()}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sound.playClick();
+                                setConfirmDeleteId(null);
+                                setActionBlockId(block.id);
+                              }}
+                              title={`${block.title} (${formatDayShortEs(block.startDate)} – ${formatDayShortEs(block.endDate)})`}
+                              style={{
+                                gridColumn: `${startCol + 1} / span ${span}`,
+                                background: `linear-gradient(90deg, ${block.color}42 0%, ${block.color}24 100%)`,
+                              }}
+                              className={`pointer-events-auto h-8 ${
+                                continuesLeft ? "rounded-l-none" : "rounded-l-[2px]"
+                              } ${
+                                continuesRight
+                                  ? "rounded-r-none"
+                                  : "rounded-r-[2px]"
+                              } backdrop-blur-sm px-3 flex items-center justify-between gap-2 shadow-[2px_2px_0px_#06060a] hover:brightness-125 transition-all cursor-pointer overflow-hidden`}
+                            >
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                <span
+                                  className="w-2 h-2 rounded-[2px] shrink-0"
+                                  style={{ backgroundColor: block.color }}
+                                />
+                                <span className="stitch-label-micro uppercase text-[#e7e0ed] truncate">
+                                  {block.title}
+                                </span>
+                              </span>
+
+                              {(counts.images > 0 || counts.videos > 0) && (
+                                <span className="stitch-data-mono text-[#e7e0ed] shrink-0">
+                                  {counts.images > 0 ? `📷 ${counts.images}` : ""}
+                                  {counts.images > 0 && counts.videos > 0
+                                    ? " · "
+                                    : ""}
+                                  {counts.videos > 0 ? `🎬 ${counts.videos}` : ""}
+                                </span>
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+
+                      {weekBlocks.length > 3 && (
+                        <span className="inline-block px-2 py-0.5 stitch-data-mono text-[10px] text-[#4cd7f6] bg-[#15121b]/90 rounded-[2px]">
+                          +{weekBlocks.length - 3} carpetas más esta semana
+                        </span>
+                      )}
+                    </div>
                   )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            })}
+          </div>
         </div>
-      </div>
+      </section>
 
-      {/* Compact Month Folders Strip (quick access on mobile & summary) */}
+      {/* Bottom Folders Strip (Exact Stitch Section 4) */}
       {blocksInMonth.length > 0 && (
-        <div className="space-y-2">
-          <p className="font-silk text-[10px] text-purple-300 uppercase tracking-wider px-0.5">
-            Carpetas de contenido en este mes ({blocksInMonth.length})
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+        <section className="flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <h3 className="stitch-headline-sm uppercase text-[#e7e0ed] tracking-wider">
+              Carpetas de contenido en este mes ({blocksInMonth.length})
+            </h3>
+            <span className="stitch-data-mono text-[#cbc3d7]">
+              {formatMonthLabelEs(viewYear, viewMonth)
+                .slice(0, 3)
+                .toUpperCase()}
+              _{viewYear} {"//"} {String(blocksInMonth.length).padStart(2, "0")}{" "}
+              FOLDERS
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {blocksInMonth.map((block) => {
               const counts = countAssetsByKind(block);
               const meta =
@@ -596,49 +661,56 @@ export const ContentCalendarBoard: React.FC<ContentCalendarBoardProps> = ({
                       setFolderBlockId(block.id);
                     }
                   }}
-                  className="bg-[#141322] border-2 border-[#312b4f] hover:border-cyan-400/70 rounded-sm shadow-[3px_3px_0_#07070c] p-3 flex items-center justify-between gap-2.5 cursor-pointer transition-colors"
+                  className="group cursor-pointer flex flex-col"
                 >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex items-center gap-1.5">
-                      <span
-                        className="w-2.5 h-2.5 rounded-none flex-shrink-0 border border-black/50"
-                        style={{ backgroundColor: block.color }}
-                      />
-                      <span className="font-silk text-[11px] text-white truncate">
-                        {block.title}
-                      </span>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-purple-300/80">
-                      <span>
-                        {formatDayShortEs(block.startDate)} –{" "}
-                        {formatDayShortEs(block.endDate)}
-                      </span>
-                      <span
-                        className={`px-1.5 py-0.2 rounded-sm border ${meta.badgeClass}`}
+                  {/* Protruding Colored Folder Tab */}
+                  <div
+                    className="w-32 h-3 rounded-t-[4px] ml-2 transition-all group-hover:w-36"
+                    style={{
+                      background: `linear-gradient(90deg, ${block.color}, #a078ff)`,
+                    }}
+                  />
+                  {/* Folder Body */}
+                  <div className="bg-[#211e27] p-4 rounded-[8px] rounded-tl-none shadow-[3px_3px_0px_#08080d] group-hover:bg-[#2c2832] transition-colors flex items-center justify-between gap-4">
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div
+                        className="w-11 h-11 rounded-[4px] flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: `${block.color}26` }}
                       >
-                        {meta.label}
-                      </span>
+                        <span
+                          className="material-symbols-outlined text-[24px] ms-fill"
+                          style={{ color: block.color }}
+                        >
+                          folder_open
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1 min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="stitch-headline-sm text-[#e7e0ed] truncate">
+                            {block.title}
+                          </span>
+                          <span
+                            className={`stitch-label-micro uppercase px-2 py-0.5 rounded-[2px] shrink-0 ${meta.badgeClass}`}
+                          >
+                            {meta.label}
+                          </span>
+                        </div>
+                        <span className="stitch-data-mono text-[#cbc3d7]">
+                          {formatDayShortEs(block.startDate)} –{" "}
+                          {formatDayShortEs(block.endDate)}
+                        </span>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    <div className="flex items-center gap-1.5 text-[10px] font-mono text-purple-200 bg-[#0d0c16] border border-[#2b2644] px-2 py-1 rounded-sm">
-                      <span className="inline-flex items-center gap-0.5 text-cyan-300">
-                        <ImageIcon className="w-3 h-3" />
-                        {counts.images}
-                      </span>
-                      <span className="inline-flex items-center gap-0.5 text-amber-300">
-                        <Film className="w-3 h-3" />
-                        {counts.videos}
-                      </span>
+                    <div className="stitch-data-mono text-[#e7e0ed] bg-[#0f0d15] px-2.5 py-1.5 rounded-[2px] shrink-0">
+                      📷 {counts.images} · 🎬 {counts.videos}
                     </div>
-                    <FolderOpen className="w-4 h-4 text-amber-300" />
                   </div>
                 </div>
               );
             })}
           </div>
-        </div>
+        </section>
       )}
 
       {/* Block Click Popover Modal: Mostrar contenido | Modificar rango | Eliminar */}

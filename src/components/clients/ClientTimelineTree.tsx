@@ -9,13 +9,8 @@ import type {
 import { ClientModal } from "./ClientUiPrimitives";
 import { sound } from "@/lib/audio";
 import {
-  Bot,
-  GitBranch,
   Loader2,
-  Plus,
   Save,
-  Sparkles,
-  Trash2,
 } from "lucide-react";
 
 interface ClientTimelineTreeProps {
@@ -30,44 +25,60 @@ interface ClientTimelineTreeProps {
 
 const NODE_TYPE_META: Record<
   ContextNodeType,
-  { label: string; colorClass: string }
+  { label: string; colorClass: string; boxCls: string; icon: string }
 > = {
   OVERVIEW: {
     label: "Base",
-    colorClass: "border-purple-500/60 bg-purple-950/70 text-purple-200",
+    colorClass: "bg-[#a078ff]/30 text-[#d0bcff]",
+    boxCls: "bg-[#a078ff] text-[#340080]",
+    icon: "database",
   },
   NOTE: {
     label: "Nota",
-    colorClass: "border-slate-500/60 bg-slate-900/70 text-slate-200",
+    colorClass: "bg-[#2c2832] text-[#cbc3d7]",
+    boxCls: "bg-[#2c2832] text-[#d0bcff]",
+    icon: "sticky_note_2",
   },
   EMAIL_SENT: {
     label: "Enviado",
-    colorClass: "border-emerald-500/60 bg-emerald-950/70 text-emerald-200",
+    colorClass: "bg-[#10b981]/20 text-[#10b981]",
+    boxCls: "bg-[#10b981] text-[#003640]",
+    icon: "mail",
   },
   EMAIL_REPLY: {
     label: "Respuesta",
-    colorClass: "border-cyan-500/60 bg-cyan-950/70 text-cyan-200",
+    colorClass: "bg-[#4cd7f6]/20 text-[#4cd7f6]",
+    boxCls: "bg-[#4cd7f6] text-[#003640]",
+    icon: "mark_email_read",
   },
   CALL: {
     label: "Llamada / WhatsApp",
-    colorClass: "border-sky-500/60 bg-sky-950/70 text-sky-200",
+    colorClass: "bg-[#4cd7f6]/20 text-[#4cd7f6]",
+    boxCls: "bg-[#4cd7f6] text-[#003640]",
+    icon: "chat",
   },
   MEETING: {
     label: "Visita / Reunión",
-    colorClass: "border-amber-500/60 bg-amber-950/70 text-amber-200",
+    colorClass: "bg-[#f59e0b]/20 text-[#f59e0b]",
+    boxCls: "bg-[#f59e0b] text-[#482900]",
+    icon: "videocam",
   },
   MILESTONE: {
     label: "Hito",
-    colorClass: "border-fuchsia-500/60 bg-fuchsia-950/70 text-fuchsia-200",
+    colorClass: "bg-[#10b981] text-[#003640]",
+    boxCls: "bg-[#10b981] text-[#003640]",
+    icon: "flag",
   },
   AI_SUMMARY: {
     label: "Síntesis IA",
-    colorClass: "border-violet-500/60 bg-violet-950/70 text-violet-200",
+    colorClass: "bg-[#d0bcff]/20 text-[#d0bcff]",
+    boxCls: "bg-[#d0bcff] text-[#3c0091]",
+    icon: "psychology",
   },
 };
 
 const SOURCE_BADGE: Record<ContextNodeSource, string> = {
-  USER: "TU",
+  USER: "TÚ",
   AI: "CHRON-BIZ",
   SYSTEM: "AUTO",
 };
@@ -191,30 +202,126 @@ export const ClientTimelineTree: React.FC<ClientTimelineTreeProps> = ({
     const formattedDate = new Date(node.occurredAt).toLocaleString("es-ES", {
       day: "2-digit",
       month: "short",
-      year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
-    });
+    }).toUpperCase();
+
+    const sourceCls =
+      node.source === "AI"
+        ? "bg-[#a078ff] text-[#340080]"
+        : node.source === "SYSTEM"
+          ? "bg-[#2c2832] text-[#cbc3d7]"
+          : "bg-[#2c2832] text-[#e7e0ed]";
+
+    if (depth > 0) {
+      return (
+        <div key={node.id} className="relative pl-8 mt-2">
+          {/* L-shaped Connector */}
+          <div className="absolute left-3 -top-2 w-0.5 h-8 bg-[#494454]/60" />
+          <div className="absolute left-3 top-6 w-5 h-0.5 bg-[#494454]/60" />
+
+          <div className="rounded-[4px] bg-[#1d1a23] p-3 shadow-sm flex flex-col gap-1.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 flex-wrap">
+                <span
+                  className={`w-6 h-6 rounded-[2px] flex items-center justify-center shrink-0 ${meta.boxCls}`}
+                >
+                  <span className="material-symbols-outlined text-[14px]">
+                    {meta.icon}
+                  </span>
+                </span>
+                <span
+                  className={`stitch-label-micro uppercase px-1.5 py-0.5 rounded-[2px] shrink-0 ${meta.colorClass}`}
+                >
+                  {meta.label}
+                </span>
+                <span className="stitch-body-md font-medium text-[#e7e0ed] truncate">
+                  {node.title}
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="stitch-data-mono text-[#cbc3d7]">
+                  {formattedDate}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openAddModal(node)}
+                  title="Ramificar este hito"
+                  className="p-1 rounded-[2px] text-[#cbc3d7] hover:text-[#d0bcff] hover:bg-[#2c2832] cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[15px]">
+                    call_split
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeleteNode(node.id)}
+                  title="Eliminar hito"
+                  className="p-1 rounded-[2px] text-[#cbc3d7]/70 hover:text-[#f43f5e] cursor-pointer transition-colors"
+                >
+                  <span className="material-symbols-outlined text-[15px]">
+                    delete
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {node.description && (
+              <p className="stitch-body-sm text-[#cbc3d7] whitespace-pre-wrap pl-8">
+                {node.description}
+              </p>
+            )}
+          </div>
+
+          {node.childBranches.length > 0 && (
+            <div className="space-y-2">
+              {node.childBranches.map((child) =>
+                renderNodeBranch(child, depth + 1)
+              )}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const isAi = node.nodeType === "AI_SUMMARY";
+    const isBase = node.nodeType === "OVERVIEW";
 
     return (
-      <div key={node.id} className={depth > 0 ? "ml-6 mt-2 relative" : "relative"}>
-        {depth > 0 && (
-          <span
-            aria-hidden="true"
-            className="absolute -left-4 top-4 w-3 h-px bg-[#584496]"
-          />
-        )}
+      <div key={node.id} className="relative flex flex-col">
+        {/* Square Icon Badge on Continuous Rail */}
+        <div
+          className={`absolute -left-12 top-1 w-10 h-10 rounded-[4px] flex items-center justify-center shadow-[2px_2px_0px_#06060a] z-10 ${meta.boxCls}`}
+        >
+          <span className="material-symbols-outlined text-[20px] ms-fill">
+            {meta.icon}
+          </span>
+        </div>
 
-        <div className="bg-[#131220] border border-[#27233d] hover:border-[#4b3e78] rounded-md p-3.5 space-y-2 transition-colors">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className={`pixel-tag text-[9px] ${meta.colorClass}`}>
+        {/* Main Timeline Card */}
+        <div
+          className={`relative overflow-hidden rounded-[4px] p-4 shadow-md ${
+            isAi
+              ? "bg-[#211e27] bg-gradient-to-br from-[#d0bcff]/10 via-transparent to-transparent"
+              : isBase
+                ? "bg-[#1d1a23] shadow-sm"
+                : "bg-[#211e27]"
+          }`}
+        >
+          <div className="flex flex-wrap items-start justify-between gap-2 mb-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`stitch-label-micro uppercase px-2 py-0.5 rounded-[2px] ${meta.colorClass}`}
+              >
                 {meta.label}
               </span>
-              <span className="pixel-tag text-[8px] border-white/15 bg-white/5 text-purple-200/80">
+              <span
+                className={`stitch-label-micro uppercase px-2 py-0.5 rounded-[2px] ${sourceCls}`}
+              >
                 {SOURCE_BADGE[node.source]}
               </span>
-              <span className="text-[10px] font-mono text-purple-300/70">
+              <span className="stitch-data-mono text-[#cbc3d7]">
                 {formattedDate}
               </span>
             </div>
@@ -223,32 +330,40 @@ export const ClientTimelineTree: React.FC<ClientTimelineTreeProps> = ({
               <button
                 type="button"
                 onClick={() => openAddModal(node)}
-                className="text-[10px] font-mono px-2 py-0.5 border border-[#3a335c] bg-[#161326] hover:border-[#8b5cf6] rounded-sm text-purple-200 inline-flex items-center gap-1 cursor-pointer"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-[2px] bg-[#2c2832] text-[#d0bcff] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] hover:bg-[#d0bcff] hover:text-[#3c0091] transition-colors cursor-pointer"
               >
-                <GitBranch className="w-3 h-3" />
+                <span className="material-symbols-outlined text-[14px]">
+                  call_split
+                </span>
                 <span>Ramificar</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleDeleteNode(node.id)}
-                className="p-1 text-purple-300/60 hover:text-rose-400 cursor-pointer"
+                className="w-7 h-7 rounded-[2px] flex items-center justify-center text-[#cbc3d7]/70 hover:text-[#f43f5e] hover:bg-[#2c2832] cursor-pointer transition-colors"
                 title="Eliminar hito"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <span className="material-symbols-outlined text-[16px]">
+                  delete
+                </span>
               </button>
             </div>
           </div>
 
-          <div className="font-chat text-xs font-semibold text-white">
+          <h3 className="stitch-headline-sm text-[#e7e0ed] mb-1">
             {node.title}
-          </div>
-          <p className="font-chat text-xs text-purple-100/85 whitespace-pre-wrap leading-relaxed">
+          </h3>
+          <p
+            className={`${
+              isBase ? "stitch-body-sm" : "stitch-body-md"
+            } text-[#cbc3d7] whitespace-pre-wrap leading-relaxed`}
+          >
             {node.description}
           </p>
         </div>
 
         {node.childBranches.length > 0 && (
-          <div className="border-l border-[#392d63] ml-2 pl-1 space-y-2">
+          <div className="flex flex-col gap-2">
             {node.childBranches.map((child) =>
               renderNodeBranch(child, depth + 1)
             )}
@@ -259,18 +374,25 @@ export const ClientTimelineTree: React.FC<ClientTimelineTreeProps> = ({
   };
 
   return (
-    <div className="space-y-3.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="font-silk text-xs text-white uppercase tracking-wider">
-            Árbol Temporal del Cliente ({nodes.length})
-          </h3>
-          <p className="text-[11px] font-chat text-purple-300/70">
-            Acuerdos, rodajes, entregas y evolución cronológica de {clientName}.
+    <div className="flex flex-col">
+      {/* Stitch Section Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-8">
+        <div className="flex flex-col gap-1">
+          <div className="flex items-center gap-2">
+            <span className="stitch-label-micro uppercase px-1.5 py-0.5 rounded-[2px] bg-[#2c2832] text-[#d0bcff]">
+              SEC_04 // TIMELINE
+            </span>
+            <span className="stitch-data-mono text-[#cbc3d7]">SYNC: OK</span>
+          </div>
+          <h2 className="stitch-headline-md uppercase text-[#e7e0ed] tracking-wide">
+            ÁRBOL TEMPORAL DEL CLIENTE ({nodes.length})
+          </h2>
+          <p className="stitch-body-sm text-[#cbc3d7]">
+            Acuerdos, rodajes, entregas y evolución cronológica de {clientName}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() =>
@@ -278,40 +400,48 @@ export const ClientTimelineTree: React.FC<ClientTimelineTreeProps> = ({
                 `Sintetiza el estado actual de "${clientName}", sus entregables pendientes y próximos pasos clave en un nodo AI_SUMMARY del Árbol Temporal.`
               )
             }
-            className="cyber-btn text-[11px] py-1 px-2.5 gap-1.5 border-emerald-500/55 text-emerald-200"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#10b981] text-[#003640] stitch-headline-sm uppercase shadow-[3px_3px_0px_#06060a] hover:opacity-90 transition-opacity cursor-pointer"
           >
-            <Sparkles className="w-3.5 h-3.5" />
+            <span className="material-symbols-outlined text-[18px] ms-fill">
+              auto_awesome
+            </span>
             <span>Sintetizar IA</span>
           </button>
 
           <button
             type="button"
             onClick={() => openAddModal()}
-            className="cyber-btn cyber-btn-accent text-[11px] py-1 px-2.5 gap-1.5"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#a078ff] text-[#340080] stitch-headline-sm uppercase shadow-[3px_3px_0px_#06060a] hover:bg-[#d0bcff] hover:text-[#3c0091] transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Añadir hito</span>
+            <span className="material-symbols-outlined text-[18px]">add</span>
+            <span>+ Añadir hito</span>
           </button>
         </div>
       </div>
 
       {treeRoots.length === 0 ? (
-        <div className="bg-[#131220] border border-[#27233d] rounded-md p-6 text-center space-y-2.5">
-          <Bot className="w-6 h-6 mx-auto text-emerald-400" />
-          <p className="text-xs font-chat text-purple-300/70">
+        <div className="bg-[#211e27] rounded-[8px] p-10 text-center space-y-4 shadow-md">
+          <div className="w-12 h-12 rounded-[8px] bg-[#10b981]/15 text-[#10b981] flex items-center justify-center mx-auto">
+            <span className="material-symbols-outlined text-[26px] ms-fill">
+              account_tree
+            </span>
+          </div>
+          <p className="stitch-body-sm text-[#cbc3d7]">
             Todavía no hay hitos en el Árbol Temporal de {clientName}.
           </p>
           <button
             type="button"
             onClick={() => openAddModal()}
-            className="cyber-btn cyber-btn-accent text-[11px] gap-1.5"
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#a078ff] hover:bg-[#d0bcff] text-[#340080] stitch-headline-sm uppercase shadow-[3px_3px_0px_#06060a] transition-colors cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span>Añadir primer hito</span>
+            <span className="material-symbols-outlined text-[18px]">add</span>
+            <span>+ Añadir primer hito</span>
           </button>
         </div>
       ) : (
-        <div className="space-y-2.5 pl-2 border-l border-[#2c2547]">
+        <div className="relative pl-12 flex flex-col gap-6 pb-8">
+          {/* Continuous Vertical Rail */}
+          <div className="absolute left-5 top-4 bottom-8 w-0.5 bg-[#494454]/40" />
           {treeRoots.map((root) => renderNodeBranch(root, 0))}
         </div>
       )}

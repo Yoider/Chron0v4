@@ -235,3 +235,89 @@
 .chron-card:hover {
   border-color: #7c3aed;
 }
+
+/* Google Stitch Design System scoped tokens & typography */
+.material-symbols-outlined {
+  font-family: "Material Symbols Outlined";
+  font-weight: normal;
+  font-style: normal;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+.ms-fill {
+  font-variation-settings: "FILL" 1;
+}
+
+.stitch-headline-lg {
+  font-family: "Silkscreen", monospace;
+  font-size: 28px;
+  line-height: 36px;
+  font-weight: 400;
+}
+
+.stitch-headline-md {
+  font-family: "Silkscreen", monospace;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 400;
+}
+
+.stitch-headline-sm {
+  font-family: "Silkscreen", monospace;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.stitch-label-micro {
+  font-family: "Silkscreen", monospace;
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 400;
+}
+
+.stitch-body-lg {
+  font-family: "Inter", sans-serif;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 400;
+}
+
+.stitch-body-md {
+  font-family: "Inter", sans-serif;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 400;
+}
+
+.stitch-body-sm {
+  font-family: "Inter", sans-serif;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+
+.stitch-data-mono {
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  line-height: 18px;
+  font-weight: 500;
+}
+
+.stitch-canvas {
+  background-color: #15121b;
+  background-image:
+    linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+  background-size: 24px 24px;
+  font-family: "Inter", sans-serif;
+  color: #e7e0ed;
+}

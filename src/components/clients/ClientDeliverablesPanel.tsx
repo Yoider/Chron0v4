@@ -15,15 +15,8 @@ import {
 import { ContentCalendarBoard } from "./ContentCalendarBoard";
 import { sound } from "@/lib/audio";
 import {
-  CalendarDays,
-  CheckSquare,
-  ExternalLink,
-  Film,
-  Image as ImageIcon,
   Loader2,
-  MoreHorizontal,
   Pencil,
-  Plus,
   Save,
   Trash2,
 } from "lucide-react";
@@ -252,23 +245,30 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
 
   const renderRow = (item: ClientDeliverable) => {
     const meta = STATUS_BADGE[item.status];
+    const barColor =
+      item.status === "DELIVERED"
+        ? "bg-[#10b981] opacity-80"
+        : item.status === "REVIEW"
+          ? "bg-[#4cd7f6]"
+          : item.status === "IN_PROGRESS"
+            ? "bg-[#f59e0b]"
+            : "bg-[#958ea0]";
     return (
       <div
         key={item.id}
-        className={`bg-[#131220] border border-[#27233d] hover:border-[#3c365c] rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5 transition-colors ${
-          item.status === "DELIVERED" ? "opacity-80" : ""
-        }`}
+        className="relative overflow-hidden bg-[#211e27] hover:bg-[#2c2832] rounded-[4px] pl-5 pr-4 py-3 shadow-sm flex flex-wrap items-center justify-between gap-3 transition-colors"
       >
+        <div className={`absolute left-0 top-0 bottom-0 w-1 ${barColor}`} />
         <div className="min-w-0 flex-1 space-y-1">
           <div className="flex items-center gap-2 flex-wrap">
-            <span className="px-1.5 py-0.5 rounded-sm text-[9px] font-silk border border-purple-500/45 bg-[#1c1633] text-purple-200">
+            <span className="px-1.5 py-0.5 rounded-[2px] stitch-label-micro uppercase bg-[#d0bcff]/15 text-[#d0bcff]">
               {CATEGORY_LABELS[item.category]}
             </span>
             <span
-              className={`font-chat text-xs font-medium ${
+              className={`stitch-body-md font-medium ${
                 item.status === "DELIVERED"
-                  ? "line-through text-emerald-200/80"
-                  : "text-white"
+                  ? "line-through text-[#10b981]/80"
+                  : "text-[#e7e0ed]"
               }`}
             >
               {item.title}
@@ -278,17 +278,19 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
                 href={item.assetUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="inline-flex items-center gap-1 text-[10px] font-mono text-cyan-300 hover:underline"
+                className="inline-flex items-center gap-1 stitch-data-mono text-[#4cd7f6] hover:underline"
               >
                 <span>Recurso</span>
-                <ExternalLink className="w-2.5 h-2.5" />
+                <span className="material-symbols-outlined text-[14px]">
+                  open_in_new
+                </span>
               </a>
             )}
           </div>
           {(item.dueDate || item.notes) && (
-            <div className="text-[11px] font-chat text-purple-300/70">
+            <div className="stitch-body-sm text-[#cbc3d7]">
               {item.dueDate ? (
-                <span className="font-mono">
+                <span className="stitch-data-mono">
                   Vence: {new Date(item.dueDate).toLocaleDateString("es-ES")}
                 </span>
               ) : null}
@@ -298,19 +300,27 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 flex-shrink-0">
+        <div className="flex items-center gap-2 flex-shrink-0">
           <select
             aria-label={`Estado de ${item.title}`}
             value={item.status}
             onChange={(e) =>
               void handleSetStatus(item, e.target.value as DeliverableStatus)
             }
-            className={`border rounded-sm px-2 py-1 text-[10px] font-mono outline-none cursor-pointer ${meta.cls}`}
+            className={`rounded-[2px] px-2.5 py-1 stitch-label-micro uppercase outline-none cursor-pointer ${meta.cls}`}
           >
-            <option value="TODO">Pendiente</option>
-            <option value="IN_PROGRESS">En curso</option>
-            <option value="REVIEW">En revisión</option>
-            <option value="DELIVERED">Entregado</option>
+            <option value="TODO" className="bg-[#211e27] text-[#e7e0ed]">
+              Pendiente
+            </option>
+            <option value="IN_PROGRESS" className="bg-[#211e27] text-[#e7e0ed]">
+              En curso
+            </option>
+            <option value="REVIEW" className="bg-[#211e27] text-[#e7e0ed]">
+              En revisión
+            </option>
+            <option value="DELIVERED" className="bg-[#211e27] text-[#e7e0ed]">
+              Entregado
+            </option>
           </select>
 
           <ClientDropdownMenu
@@ -320,9 +330,11 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
                 type="button"
                 onClick={toggle}
                 aria-label={`Opciones de ${item.title}`}
-                className="p-1.5 rounded-sm border border-[#2a2642] bg-[#161426] hover:border-purple-400 text-purple-200 cursor-pointer"
+                className="w-8 h-8 rounded-[2px] bg-[#2c2832] hover:bg-[#3b3742] text-[#cbc3d7] hover:text-[#e7e0ed] flex items-center justify-center cursor-pointer transition-colors"
               >
-                <MoreHorizontal className="w-3.5 h-3.5" />
+                <span className="material-symbols-outlined text-[18px]">
+                  more_horiz
+                </span>
               </button>
             )}
             items={[
@@ -348,24 +360,23 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
   };
 
   return (
-    <div className="space-y-3.5">
-      {/* Compact Mode Switcher: Tablero Mensual vs Checklist */}
-      <div className="bg-[#131220] border border-[#27233d] rounded-md px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
-        <div className="inline-flex items-center gap-1 bg-[#0c0b14] border border-[#2a2642] rounded-sm p-1">
+    <div className="flex flex-col gap-6">
+      {/* Stitch Top Sub-tab Switcher & Media Counter Pill */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="inline-flex items-center p-1 rounded-[4px] bg-[#0f0d15] shadow-[2px_2px_0px_#06060a]">
           <button
             type="button"
             onClick={() => {
               sound.playClick();
               setViewMode("board");
             }}
-            className={`px-2.5 py-1 rounded-sm font-silk text-[10px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`px-4 py-2 rounded-[2px] stitch-headline-sm uppercase transition-all cursor-pointer ${
               viewMode === "board"
-                ? "bg-[#16272e] border border-cyan-500/60 text-cyan-200"
-                : "text-purple-300/75 hover:text-white"
+                ? "bg-[#4cd7f6]/15 text-[#4cd7f6] shadow-[2px_2px_0px_#06060a]"
+                : "text-[#cbc3d7] hover:text-[#e7e0ed]"
             }`}
           >
-            <CalendarDays className="w-3.5 h-3.5" />
-            <span>Tablero Mensual ({blocks.length})</span>
+            Tablero Mensual ({blocks.length})
           </button>
           <button
             type="button"
@@ -373,34 +384,31 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
               sound.playClick();
               setViewMode("checklist");
             }}
-            className={`px-2.5 py-1 rounded-sm font-silk text-[10px] inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+            className={`px-4 py-2 rounded-[2px] stitch-headline-sm uppercase transition-all cursor-pointer ${
               viewMode === "checklist"
-                ? "bg-[#241f3f] border border-purple-400/60 text-white"
-                : "text-purple-300/75 hover:text-white"
+                ? "bg-[#4cd7f6]/15 text-[#4cd7f6] shadow-[2px_2px_0px_#06060a]"
+                : "text-[#cbc3d7] hover:text-[#e7e0ed]"
             }`}
           >
-            <CheckSquare className="w-3.5 h-3.5" />
-            <span>
-              Checklist ({deliveredItems.length}/{deliverables.length})
-            </span>
+            Checklist ({deliveredItems.length}/{deliverables.length})
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-[10px] font-mono">
+        <div className="flex items-center gap-2 px-4 py-2 rounded-[4px] bg-[#211e27] shadow-[2px_2px_0px_#06060a]">
           {viewMode === "board" ? (
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-sm bg-[#0c0b14] border border-[#2a2642] text-purple-200">
-              <span className="inline-flex items-center gap-1 text-cyan-300">
-                <ImageIcon className="w-3 h-3" />
-                {mediaSummary.photos} fotos
+            <>
+              <span className="stitch-data-mono text-[#e7e0ed]">
+                📷 {mediaSummary.photos} fotos
               </span>
-              <span className="text-purple-500">·</span>
-              <span className="inline-flex items-center gap-1 text-amber-300">
-                <Film className="w-3 h-3" />
-                {mediaSummary.videos} vídeos
+              <span className="text-[#cbc3d7]">·</span>
+              <span className="stitch-data-mono text-[#4cd7f6]">
+                🎬 {mediaSummary.videos} vídeos
               </span>
-            </div>
+            </>
           ) : (
-            <span className="text-emerald-300 font-bold">{pct}% completado</span>
+            <span className="stitch-data-mono text-[#10b981]">
+              {pct}% completado
+            </span>
           )}
         </div>
       </div>
@@ -413,26 +421,28 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
         />
       ) : (
         <>
-          {/* Compact Checklist Header & Progress */}
-          <div className="bg-[#131220] border border-[#27233d] rounded-md p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-mono">
-                <CheckSquare className="w-4 h-4 text-cyan-400" />
-                <span className="text-white font-semibold">
+          {/* Stitch Checklist Header & Progress */}
+          <div className="bg-[#1d1a23] rounded-[8px] p-5 space-y-3 shadow-[3px_3px_0px_#08080d]">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="material-symbols-outlined text-[20px] text-[#4cd7f6] ms-fill">
+                  check_circle
+                </span>
+                <span className="stitch-headline-sm text-[#e7e0ed] uppercase">
                   Entregables ({deliveredItems.length}/{deliverables.length})
                 </span>
-                <span className="text-emerald-300 font-bold">{pct}%</span>
+                <span className="stitch-data-mono text-[#10b981]">{pct}%</span>
               </div>
 
               <div className="flex items-center gap-2">
-                <div className="inline-flex border border-[#2a2642] rounded-sm overflow-hidden text-[10px] font-mono">
+                <div className="inline-flex rounded-[2px] bg-[#0f0d15] p-0.5 stitch-data-mono">
                   <button
                     type="button"
                     onClick={() => setFilterMode("all")}
-                    className={`px-2 py-1 cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-[2px] cursor-pointer transition-colors ${
                       filterMode === "all"
-                        ? "bg-[#241f3f] text-white"
-                        : "bg-[#0e0d17] text-purple-300/75"
+                        ? "bg-[#2c2832] text-[#e7e0ed]"
+                        : "text-[#cbc3d7] hover:text-[#e7e0ed]"
                     }`}
                   >
                     Todos
@@ -440,10 +450,10 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
                   <button
                     type="button"
                     onClick={() => setFilterMode("active")}
-                    className={`px-2 py-1 cursor-pointer ${
+                    className={`px-2.5 py-1 rounded-[2px] cursor-pointer transition-colors ${
                       filterMode === "active"
-                        ? "bg-[#241f3f] text-white"
-                        : "bg-[#0e0d17] text-purple-300/75"
+                        ? "bg-[#2c2832] text-[#e7e0ed]"
+                        : "text-[#cbc3d7] hover:text-[#e7e0ed]"
                     }`}
                   >
                     Activos ({activeItems.length})
@@ -453,17 +463,19 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
                 <button
                   type="button"
                   onClick={openCreateModal}
-                  className="cyber-btn cyber-btn-accent text-[11px] py-1 px-2.5 gap-1"
+                  className="flex items-center gap-1 px-3 py-1.5 rounded-[2px] bg-[#a078ff] hover:bg-[#d0bcff] text-[#340080] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] cursor-pointer transition-colors"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <span className="material-symbols-outlined text-[16px]">
+                    add
+                  </span>
                   <span>Entregable</span>
                 </button>
               </div>
             </div>
 
-            <div className="w-full h-1.5 bg-[#0b0a12] border border-[#25213d] rounded-full overflow-hidden">
+            <div className="w-full h-1.5 bg-[#37333d] rounded-full overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-cyan-500 to-emerald-400 transition-all duration-300"
+                className="h-full bg-gradient-to-r from-[#4cd7f6] to-[#10b981] transition-all duration-300"
                 style={{ width: `${pct}%` }}
               />
             </div>
@@ -471,25 +483,27 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
 
           {/* Active Deliverables List */}
           {deliverables.length === 0 ? (
-            <div className="bg-[#131220] border border-[#27233d] rounded-md p-6 text-center space-y-2.5">
-              <p className="text-xs font-chat text-purple-200/70">
+            <div className="bg-[#211e27] rounded-[8px] p-8 text-center space-y-3 shadow-md">
+              <p className="stitch-body-sm text-[#cbc3d7]">
                 No hay entregables registrados todavía para este cliente.
               </p>
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="cyber-btn cyber-btn-accent text-[11px] gap-1.5"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-[2px] bg-[#a078ff] hover:bg-[#d0bcff] text-[#340080] stitch-headline-sm uppercase shadow-[2px_2px_0px_#06060a] cursor-pointer transition-colors"
               >
-                <Plus className="w-3.5 h-3.5" />
+                <span className="material-symbols-outlined text-[16px]">
+                  add
+                </span>
                 <span>Crear primer entregable</span>
               </button>
             </div>
           ) : activeItems.length === 0 ? (
-            <div className="bg-[#121f1c] border border-emerald-500/40 rounded-md p-4 text-center text-xs font-chat text-emerald-200">
+            <div className="bg-[#211e27] rounded-[8px] p-5 text-center stitch-body-sm text-[#10b981] shadow-md">
               ¡Todo al día! No quedan entregables pendientes.
             </div>
           ) : (
-            <div className="space-y-2">{activeItems.map(renderRow)}</div>
+            <div className="space-y-2.5">{activeItems.map(renderRow)}</div>
           )}
 
           {/* Collapsed Delivered Items */}
@@ -498,7 +512,7 @@ export const ClientDeliverablesPanel: React.FC<ClientDeliverablesPanelProps> = (
               title="Entregados / Completados"
               count={deliveredItems.length}
             >
-              <div className="space-y-2">{deliveredItems.map(renderRow)}</div>
+              <div className="space-y-2.5">{deliveredItems.map(renderRow)}</div>
             </ClientCollapsible>
           )}
         </>

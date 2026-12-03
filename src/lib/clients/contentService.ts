@@ -9,6 +9,7 @@ import type {
   ContentAsset,
   ContentBlock,
   ContentBlockStatus,
+  ContentFolder,
   DeliverableCategory,
   DeliverableStatus,
   MediaKind,
@@ -52,6 +53,25 @@ export const updateContentBlockSchema = z.object({
   color: z.string().regex(HEX_COLOR_RE).optional(),
   status: contentBlockStatusSchema.optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
+});
+
+export const createContentFolderSchema = z.object({
+  name: z.string().trim().min(1, "Nombre de subcarpeta obligatorio").max(100),
+  parentId: z.string().trim().min(1).nullable().optional(),
+  color: z.string().regex(HEX_COLOR_RE).optional().default("#d7bdec"),
+  createdBy: z.string().trim().min(1).max(80).optional().default("Yoider"),
+});
+
+export const updateContentFolderSchema = z.object({
+  id: z.string().trim().min(1),
+  name: z.string().trim().min(1).max(100).optional(),
+  parentId: z.string().trim().min(1).nullable().optional(),
+  color: z.string().regex(HEX_COLOR_RE).optional(),
+});
+
+export const moveAssetSchema = z.object({
+  assetId: z.string().trim().min(1),
+  folderId: z.string().trim().min(1).nullable(),
 });
 
 export const createShareAccessSchema = z.object({
@@ -129,10 +149,35 @@ export function verifyShareSessionCookie(
   return crypto.timingSafeEqual(actualBuf, expectedBuf);
 }
 
+function serializeFolder(row: {
+  id: string;
+  contentBlockId: string;
+  clientId: string;
+  parentId: string | null;
+  name: string;
+  color: string;
+  createdBy: string;
+  createdAt: Date;
+  updatedAt: Date;
+}): ContentFolder {
+  return {
+    id: row.id,
+    contentBlockId: row.contentBlockId,
+    clientId: row.clientId,
+    parentId: row.parentId,
+    name: row.name,
+    color: row.color,
+    createdBy: row.createdBy,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
 function serializeAsset(row: {
   id: string;
   contentBlockId: string;
   clientId: string;
+  folderId?: string | null;
   fileName: string;
   mimeType: string;
   mediaKind: string;
@@ -146,6 +191,7 @@ function serializeAsset(row: {
     id: row.id,
     contentBlockId: row.contentBlockId,
     clientId: row.clientId,
+    folderId: row.folderId ?? null,
     fileName: row.fileName,
     mimeType: row.mimeType,
     mediaKind: row.mediaKind as MediaKind,
@@ -169,6 +215,7 @@ export function serializeBlock(row: {
   createdBy: string;
   createdAt: Date;
   updatedAt: Date;
+  folders?: Array<Parameters<typeof serializeFolder>[0]>;
   assets: Array<Parameters<typeof serializeAsset>[0]>;
   _count?: { assets: number; deliverables: number };
 }): ContentBlock {
@@ -184,6 +231,7 @@ export function serializeBlock(row: {
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    folders: (row.folders ?? []).map(serializeFolder),
     assets: row.assets.map(serializeAsset),
     _count: row._count,
   };
@@ -240,6 +288,7 @@ export async function listContentBlocks(
       ...rangeFilter,
     },
     include: {
+      folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
       assets: { orderBy: { createdAt: "desc" } },
       _count: { select: { assets: true, deliverables: true } },
     },
@@ -268,6 +317,7 @@ export async function createContentBlock(
       createdBy: parsed.createdBy,
     },
     include: {
+      folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
       assets: { orderBy: { createdAt: "desc" } },
       _count: { select: { assets: true, deliverables: true } },
     },
@@ -303,6 +353,7 @@ export async function updateContentBlock(
       ...(parsed.notes !== undefined ? { notes: parsed.notes } : {}),
     },
     include: {
+      folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
       assets: { orderBy: { createdAt: "desc" } },
       _count: { select: { assets: true, deliverables: true } },
     },
@@ -333,6 +384,7 @@ export async function uploadAssetsToBlock(params: {
   uploadedBy: string;
   files: Array<{ name: string; type: string; buffer: Buffer }>;
   caption?: string | null;
+  folderId?: string | null;
 }): Promise<ContentAsset[]> {
   const block = await prisma.contentBlock.findFirst({
     where: { id: params.blockId, clientId: params.clientId },
@@ -340,6 +392,22 @@ export async function uploadAssetsToBlock(params: {
   });
   if (!block) {
     throw new Error("La carpeta de bloque no existe para este cliente");
+  }
+
+  let validatedFolderId: string | null = null;
+  if (params.folderId) {
+    const folder = await prisma.contentFolder.findFirst({
+      where: {
+        id: params.folderId,
+        contentBlockId: params.blockId,
+        clientId: params.clientId,
+      },
+      select: { id: true },
+    });
+    if (!folder) {
+      throw new Error("La subcarpeta destino no pertenece a este bloque");
+    }
+    validatedFolderId = folder.id;
   }
 
   const createdAssets: ContentAsset[] = [];
@@ -357,6 +425,7 @@ export async function uploadAssetsToBlock(params: {
         data: {
           contentBlockId: params.blockId,
           clientId: params.clientId,
+          folderId: validatedFolderId,
           fileName: savedFile.fileName,
           mimeType: savedFile.mimeType,
           mediaKind: savedFile.mediaKind,
@@ -374,6 +443,183 @@ export async function uploadAssetsToBlock(params: {
   }
 
   return createdAssets;
+}
+
+export async function listFoldersForBlock(
+  clientId: string,
+  blockId: string
+): Promise<ContentFolder[]> {
+  const block = await prisma.contentBlock.findFirst({
+    where: { id: blockId, clientId },
+    select: { id: true },
+  });
+  if (!block) {
+    throw new Error("Bloque de contenido no encontrado");
+  }
+
+  const rows = await prisma.contentFolder.findMany({
+    where: { clientId, contentBlockId: blockId },
+    orderBy: [{ name: "asc" }, { createdAt: "asc" }],
+  });
+  return rows.map(serializeFolder);
+}
+
+export async function createContentFolder(params: {
+  clientId: string;
+  blockId: string;
+  rawInput: unknown;
+  actorName?: string;
+}): Promise<ContentFolder> {
+  const parsed = createContentFolderSchema.parse(params.rawInput);
+  const block = await prisma.contentBlock.findFirst({
+    where: { id: params.blockId, clientId: params.clientId },
+    select: { id: true },
+  });
+  if (!block) {
+    throw new Error("Bloque de contenido no encontrado");
+  }
+
+  let validatedParentId: string | null = null;
+  if (parsed.parentId) {
+    const parent = await prisma.contentFolder.findFirst({
+      where: {
+        id: parsed.parentId,
+        contentBlockId: params.blockId,
+        clientId: params.clientId,
+      },
+      select: { id: true },
+    });
+    if (!parent) {
+      throw new Error("La carpeta padre no existe en este bloque");
+    }
+    validatedParentId = parent.id;
+  }
+
+  const row = await prisma.contentFolder.create({
+    data: {
+      clientId: params.clientId,
+      contentBlockId: params.blockId,
+      parentId: validatedParentId,
+      name: parsed.name,
+      color: parsed.color,
+      createdBy: params.actorName?.trim() || parsed.createdBy,
+    },
+  });
+  return serializeFolder(row);
+}
+
+export async function updateContentFolder(params: {
+  clientId: string;
+  blockId: string;
+  rawInput: unknown;
+}): Promise<ContentFolder> {
+  const parsed = updateContentFolderSchema.parse(params.rawInput);
+  const existing = await prisma.contentFolder.findFirst({
+    where: {
+      id: parsed.id,
+      contentBlockId: params.blockId,
+      clientId: params.clientId,
+    },
+  });
+  if (!existing) {
+    throw new Error("Subcarpeta no encontrada");
+  }
+
+  if (parsed.parentId !== undefined && parsed.parentId !== null) {
+    if (parsed.parentId === existing.id) {
+      throw new Error("Una carpeta no puede ser padre de sí misma");
+    }
+    const allFolders = await prisma.contentFolder.findMany({
+      where: { contentBlockId: params.blockId, clientId: params.clientId },
+      select: { id: true, parentId: true },
+    });
+    const byId = new Map(allFolders.map((f) => [f.id, f.parentId]));
+    if (!byId.has(parsed.parentId)) {
+      throw new Error("La carpeta destino no existe en este bloque");
+    }
+    let cursor: string | null | undefined = parsed.parentId;
+    while (cursor) {
+      if (cursor === existing.id) {
+        throw new Error("No se puede mover una carpeta dentro de una subcarpeta hija");
+      }
+      cursor = byId.get(cursor);
+    }
+  }
+
+  const updated = await prisma.contentFolder.update({
+    where: { id: existing.id },
+    data: {
+      ...(parsed.name !== undefined ? { name: parsed.name } : {}),
+      ...(parsed.parentId !== undefined ? { parentId: parsed.parentId } : {}),
+      ...(parsed.color !== undefined ? { color: parsed.color } : {}),
+    },
+  });
+  return serializeFolder(updated);
+}
+
+export async function deleteContentFolder(
+  clientId: string,
+  blockId: string,
+  folderId: string
+): Promise<void> {
+  const existing = await prisma.contentFolder.findFirst({
+    where: { id: folderId, contentBlockId: blockId, clientId },
+  });
+  if (!existing) {
+    throw new Error("Subcarpeta no encontrada");
+  }
+
+  await prisma.$transaction([
+    prisma.contentFolder.updateMany({
+      where: { parentId: existing.id, contentBlockId: blockId, clientId },
+      data: { parentId: existing.parentId },
+    }),
+    prisma.contentAsset.updateMany({
+      where: { folderId: existing.id, contentBlockId: blockId, clientId },
+      data: { folderId: existing.parentId },
+    }),
+    prisma.contentFolder.delete({
+      where: { id: existing.id },
+    }),
+  ]);
+}
+
+export async function moveContentAssetToFolder(params: {
+  clientId: string;
+  blockId: string;
+  rawInput: unknown;
+}): Promise<ContentAsset> {
+  const parsed = moveAssetSchema.parse(params.rawInput);
+  const existing = await prisma.contentAsset.findFirst({
+    where: {
+      id: parsed.assetId,
+      contentBlockId: params.blockId,
+      clientId: params.clientId,
+    },
+  });
+  if (!existing) {
+    throw new Error("Archivo multimedia no encontrado en este bloque");
+  }
+
+  if (parsed.folderId) {
+    const targetFolder = await prisma.contentFolder.findFirst({
+      where: {
+        id: parsed.folderId,
+        contentBlockId: params.blockId,
+        clientId: params.clientId,
+      },
+      select: { id: true },
+    });
+    if (!targetFolder) {
+      throw new Error("La subcarpeta destino no existe en este bloque");
+    }
+  }
+
+  const updated = await prisma.contentAsset.update({
+    where: { id: existing.id },
+    data: { folderId: parsed.folderId },
+  });
+  return serializeAsset(updated);
 }
 
 export async function deleteContentAsset(
@@ -479,6 +725,7 @@ export async function resolveShareAccessByToken(token: string) {
         include: {
           contentBlocks: {
             include: {
+              folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
               assets: { orderBy: { createdAt: "desc" } },
               _count: { select: { assets: true, deliverables: true } },
             },
