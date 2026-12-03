@@ -1,7 +1,6 @@
 "use client";
 
 import React, { useMemo, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
 import { sound } from "@/lib/audio";
 import type {
   ContentAsset,
@@ -95,7 +94,6 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
   onClose,
   onRefresh,
 }) => {
-  const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
@@ -260,15 +258,12 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
     }));
   };
 
-  const handleOpenStudio = (assetId?: string) => {
-    if (!canOpenStudio) return;
-    sound.playClick();
-    onClose();
+  const buildStudioHref = (assetId?: string) => {
     const params = new URLSearchParams();
     if (assetId) params.set("asset", assetId);
     if (apiMode.mode === "share") params.set("shareToken", apiMode.shareToken);
     const qs = params.toString();
-    router.push(`/studio/${block.id}${qs ? `?${qs}` : ""}`);
+    return `/studio/${block.id}${qs ? `?${qs}` : ""}`;
   };
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
@@ -766,16 +761,16 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
             <div className="flex flex-col gap-4 min-h-0 flex-1 overflow-hidden">
               {/* Primary CTA: Editar en Studio */}
               {canOpenStudio && (
-                <button
-                  type="button"
-                  onClick={() => handleOpenStudio()}
-                  className="w-full bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase tracking-wider py-3 px-4 rounded-[8px] flex items-center justify-center gap-2 shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all cursor-pointer shrink-0"
+                <a
+                  href={buildStudioHref()}
+                  onClick={() => sound.playClick()}
+                  className="w-full bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase tracking-wider py-3 px-4 rounded-[8px] flex items-center justify-center gap-2 shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all cursor-pointer shrink-0 no-underline"
                 >
                   <span className="material-symbols-outlined text-[20px]">
                     movie_edit
                   </span>
                   <span>Editar en Studio</span>
-                </button>
+                </a>
               )}
 
               {/* Directory Header + Scrollable Folder Tree */}
@@ -1187,6 +1182,7 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                               src={mediaUrl}
                               alt={asset.fileName}
                               loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
                           )}
@@ -1242,13 +1238,13 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                           </span>
 
                           {canOpenStudio && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenStudio(asset.id)}
-                              className="stitch-label-micro text-[#d7bdec] hover:underline uppercase cursor-pointer"
+                            <a
+                              href={buildStudioHref(asset.id)}
+                              onClick={() => sound.playClick()}
+                              className="stitch-label-micro text-[#d7bdec] hover:underline uppercase cursor-pointer no-underline"
                             >
                               Studio →
-                            </button>
+                            </a>
                           )}
                         </div>
                       </div>
@@ -1260,16 +1256,16 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                           className="absolute right-2.5 top-12 w-48 bg-[#2c2832] rounded-[8px] border border-[#4a454d] shadow-2xl z-30 py-1"
                         >
                           {canOpenStudio && (
-                            <button
-                              type="button"
-                              onClick={() => handleOpenStudio(asset.id)}
-                              className="w-full px-3 py-2 text-left stitch-body-sm text-[#d7bdec] hover:bg-[#37333d] flex items-center gap-2 cursor-pointer"
+                            <a
+                              href={buildStudioHref(asset.id)}
+                              onClick={() => sound.playClick()}
+                              className="w-full px-3 py-2 text-left stitch-body-sm text-[#d7bdec] hover:bg-[#37333d] flex items-center gap-2 cursor-pointer no-underline"
                             >
                               <span className="material-symbols-outlined text-[16px]">
                                 movie_edit
                               </span>
                               <span>Abrir en Studio</span>
-                            </button>
+                            </a>
                           )}
                           {canManageFolders && (
                             <button
@@ -1427,16 +1423,16 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
               </div>
               <div className="flex items-center gap-2">
                 {canOpenStudio && (
-                  <button
-                    type="button"
-                    onClick={() => handleOpenStudio(previewAsset.id)}
-                    className="px-3 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-label-micro uppercase inline-flex items-center gap-1 cursor-pointer"
+                  <a
+                    href={buildStudioHref(previewAsset.id)}
+                    onClick={() => sound.playClick()}
+                    className="px-3 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-label-micro uppercase inline-flex items-center gap-1 cursor-pointer no-underline"
                   >
                     <span className="material-symbols-outlined text-[15px]">
                       movie_edit
                     </span>
                     <span>Editar en Studio</span>
-                  </button>
+                  </a>
                 )}
                 <a
                   href={buildMediaUrl(previewAsset.id, apiMode, true)}

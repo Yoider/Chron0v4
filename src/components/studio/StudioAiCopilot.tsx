@@ -141,7 +141,7 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   };
 
   return (
-    <aside className="lg:col-span-3 bg-[#120d1d] border-l border-[#4a454d] flex flex-col min-h-0 overflow-hidden">
+    <aside className="flex-1 w-full bg-[#120d1d] lg:border-l border-[#4a454d] flex flex-col min-h-0 overflow-hidden">
       {/* Header */}
       <div className="px-4 py-3 bg-[#1d1a23] border-b border-[#4a454d] flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2 min-w-0">

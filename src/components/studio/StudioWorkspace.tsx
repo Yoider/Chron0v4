@@ -72,6 +72,9 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   );
   const [viewMode, setViewMode] = useState<"preview" | "code">("preview");
   const [leftTab, setLeftTab] = useState<"media" | "tools">("media");
+  const [mobilePanel, setMobilePanel] = useState<"editor" | "media" | "ai">(
+    "editor"
+  );
   const [mediaQuery, setMediaQuery] = useState("");
 
   const [currentTime, setCurrentTime] = useState(0);
@@ -328,14 +331,15 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   return (
     <div className="h-screen w-screen overflow-hidden bg-[#07050c] text-[#e7e0ec] flex flex-col">
       {/* Top Studio Header (#1d1a23) */}
-      <header className="h-14 shrink-0 bg-[#1d1a23] border-b border-[#4a454d] px-4 flex items-center justify-between gap-3 z-30">
-        <div className="flex items-center gap-2.5 min-w-0">
+      <header className="min-h-14 shrink-0 bg-[#1d1a23] border-b border-[#4a454d] px-3 sm:px-4 py-2 lg:py-0 flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 sm:gap-3 z-30">
+        <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => router.push(returnHref)}
-            className="flex items-center gap-1 px-3 py-1.5 rounded-[6px] bg-[#211e27] border border-[#4a454d] stitch-headline-sm text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec] transition-colors whitespace-nowrap cursor-pointer"
+            className="flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-[6px] bg-[#211e27] border border-[#4a454d] stitch-headline-sm text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec] transition-colors whitespace-nowrap cursor-pointer"
           >
-            <span>← Volver a carpeta</span>
+            <span className="sm:hidden">← Volver</span>
+            <span className="hidden sm:inline">← Volver a carpeta</span>
           </button>
 
           <div className="hidden sm:flex items-center px-3 py-1 rounded-[6px] bg-[#100d15] border border-[#4a454d] min-w-0">
@@ -380,7 +384,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             })}
           </div>
 
-          <div className="hidden md:flex items-center gap-1">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               disabled={undoStack.length === 0}
@@ -407,13 +411,16 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         </div>
 
         {/* Center View Switchers */}
-        <nav className="flex items-center gap-2">
+        <nav className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto max-w-full">
           {activeScreen === "editor" && (
-            <div className="flex items-center bg-[#211e27] p-1 rounded-[6px] border border-[#4a454d] gap-1">
+            <div className="flex items-center bg-[#211e27] p-1 rounded-[6px] border border-[#4a454d] gap-1 shrink-0">
               <button
                 type="button"
-                onClick={() => setViewMode("preview")}
-                className={`px-3 py-1 rounded-[4px] stitch-headline-sm uppercase cursor-pointer ${
+                onClick={() => {
+                  setMobilePanel("editor");
+                  setViewMode("preview");
+                }}
+                className={`px-2.5 sm:px-3 py-1 rounded-[4px] stitch-headline-sm uppercase cursor-pointer ${
                   viewMode === "preview"
                     ? "bg-[#1b082d] text-[#d7bdec] font-bold"
                     : "text-[#ccc4ce] hover:text-[#e7e0ec]"
@@ -423,8 +430,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setViewMode("code")}
-                className={`px-3 py-1 rounded-[4px] stitch-headline-sm uppercase flex items-center gap-1 cursor-pointer ${
+                onClick={() => {
+                  setMobilePanel("editor");
+                  setViewMode("code");
+                }}
+                className={`px-2.5 sm:px-3 py-1 rounded-[4px] stitch-headline-sm uppercase flex items-center gap-1 cursor-pointer ${
                   viewMode === "code"
                     ? "bg-[#1b082d] text-[#d7bdec] font-bold"
                     : "text-[#ccc4ce] hover:text-[#e7e0ec]"
@@ -443,18 +453,23 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
             onClick={() =>
               setActiveScreen((s) => (s === "editor" ? "brandboard" : "editor"))
             }
-            className={`px-3 py-1.5 rounded-[6px] border stitch-headline-sm uppercase whitespace-nowrap cursor-pointer transition-colors ${
+            className={`px-2.5 sm:px-3 py-1.5 rounded-[6px] border stitch-headline-sm uppercase whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
               activeScreen === "brandboard"
                 ? "bg-[#1b082d] border-[#d7bdec] text-[#d7bdec]"
                 : "bg-[#211e27] border-[#4a454d] text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec]"
             }`}
           >
-            Personalización / Brandboard
+            <span className="sm:hidden">
+              {activeScreen === "brandboard" ? "Editor" : "Brandboard"}
+            </span>
+            <span className="hidden sm:inline">
+              Personalización / Brandboard
+            </span>
           </button>
         </nav>
 
         {/* Right Status + Export CTA */}
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto lg:ml-0">
           <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#211e27] border border-[#4a454d]">
             <span
               className={`w-2 h-2 rounded-full ${
@@ -478,12 +493,76 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                   : "Configura o lanza el render MP4 desde aquí."
               );
             }}
-            className="px-4 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
+            className="px-3 sm:px-4 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
           >
             Exportar MP4
           </button>
         </div>
       </header>
+
+      {/* Mobile / Tablet Panel Switcher (all editor views reachable on small screens) */}
+      {activeScreen === "editor" && (
+        <div className="flex lg:hidden items-center justify-between gap-2 px-3 py-1.5 bg-[#15121a] border-b border-[#4a454d] shrink-0 overflow-x-auto">
+          <div className="flex items-center gap-1.5">
+            {(
+              [
+                { id: "editor", label: "Editor", icon: "movie" },
+                {
+                  id: "media",
+                  label: `Medios (${data.block.assets.length})`,
+                  icon: "perm_media",
+                },
+                { id: "ai", label: "Copiloto IA", icon: "auto_awesome" },
+              ] as const
+            ).map((tab) => {
+              const active = mobilePanel === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setMobilePanel(tab.id)}
+                  className={`px-2.5 py-1.5 rounded-[6px] stitch-label-micro uppercase inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                    active
+                      ? "bg-[#1b082d] border border-[#d7bdec]/60 text-[#d7bdec]"
+                      : "bg-[#211e27] border border-[#4a454d] text-[#ccc4ce]"
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[15px]">
+                    {tab.icon}
+                  </span>
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            {(["9:16", "16:9", "1:1"] as StudioAspectRatio[]).map((ratio) => {
+              const active = composition.meta.aspectRatio === ratio;
+              return (
+                <button
+                  key={ratio}
+                  type="button"
+                  onClick={() => {
+                    const res = applyStudioOperation(composition, {
+                      type: "set_aspect_ratio",
+                      aspectRatio: ratio,
+                    });
+                    commitComposition(res.composition);
+                  }}
+                  className={`px-2 py-1 rounded-[4px] stitch-data-mono text-[10px] cursor-pointer ${
+                    active
+                      ? "bg-[#1b082d] text-[#d7bdec] border border-[#4a454d]"
+                      : "bg-[#211e27] text-[#ccc4ce] border border-[#4a454d]"
+                  }`}
+                >
+                  {ratio}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {exportToast && (
         <div className="px-4 py-1.5 bg-[#1b082d] border-b border-[#4a454d] stitch-body-sm text-[#d7bdec] flex items-center justify-between">
@@ -551,9 +630,13 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           }}
         />
       ) : (
-        <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 overflow-hidden">
+        <main className="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
           {/* Left Sidebar: Media Library + Clip Inspector */}
-          <aside className="lg:col-span-3 bg-[#1d1a23] border-r border-[#4a454d] flex flex-col min-h-0 overflow-hidden">
+          <aside
+            className={`${
+              mobilePanel === "media" ? "flex flex-1" : "hidden"
+            } lg:flex lg:col-span-3 bg-[#1d1a23] lg:border-r border-[#4a454d] flex-col min-h-0 overflow-hidden`}
+          >
             <div className="flex items-center px-4 pt-3 gap-4 bg-[#211e27] border-b border-[#4a454d] shrink-0">
               <button
                 type="button"
@@ -612,6 +695,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                             <img
                               src={buildMediaSrc(asset.id)}
                               alt={asset.fileName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-full h-full object-cover"
                             />
                           )}
@@ -853,7 +938,11 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </aside>
 
           {/* Center Player / Code + Multi-Track Timeline */}
-          <div className="lg:col-span-6 flex flex-col min-h-0 overflow-hidden">
+          <div
+            className={`${
+              mobilePanel === "editor" ? "flex flex-1" : "hidden"
+            } lg:flex lg:col-span-6 flex-col min-h-0 overflow-hidden`}
+          >
             <StudioPreviewPlayer
               composition={composition}
               currentTime={currentTime}
@@ -925,17 +1014,23 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </div>
 
           {/* Right Sidebar: AI Video Editing Copilot */}
-          <StudioAiCopilot
-            blockId={blockId}
-            projectId={data.project.id}
-            shareToken={shareToken}
-            composition={composition}
-            canUndo={undoStack.length > 0}
-            onUndo={handleUndo}
-            onAiCompositionApplied={(nextComp, affectedClipIds) =>
-              commitComposition(nextComp, affectedClipIds)
-            }
-          />
+          <div
+            className={`${
+              mobilePanel === "ai" ? "flex flex-1" : "hidden"
+            } lg:flex lg:col-span-3 min-h-0 overflow-hidden`}
+          >
+            <StudioAiCopilot
+              blockId={blockId}
+              projectId={data.project.id}
+              shareToken={shareToken}
+              composition={composition}
+              canUndo={undoStack.length > 0}
+              onUndo={handleUndo}
+              onAiCompositionApplied={(nextComp, affectedClipIds) =>
+                commitComposition(nextComp, affectedClipIds)
+              }
+            />
+          </div>
         </main>
       )}
     </div>
