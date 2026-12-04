@@ -31,6 +31,30 @@ export interface IndexRootAssetsResult {
   alreadyIndexed: number;
 }
 
+export interface VisualSearchMatch {
+  id: string;
+  fileName: string;
+  mediaKind: string;
+  folderId: string | null;
+  aiSummary: string;
+  shotType: AssetShotType;
+  suggestedRole: AssetSuggestedRole;
+  visualScore: number;
+  tags: string[];
+  matchedTerms: string[];
+  matchScore: number;
+}
+
+export interface VisualMediaSearchResult {
+  query: string;
+  keywords: string[];
+  matches: VisualSearchMatch[];
+  topIndexedFallback: VisualSearchMatch[];
+  indexedNow: number;
+  totalIndexed: number;
+  totalAssets: number;
+}
+
 const VALID_SHOT_TYPES = new Set<AssetShotType>([
   "macro",
   "detalle",
@@ -191,14 +215,15 @@ export async function indexRootBlockAssetsWithGemini(params: {
   clientId: string;
   apiKey: string;
   maxAssets?: number;
+  includeSubfolders?: boolean;
 }): Promise<IndexRootAssetsResult> {
-  const maxAssets = Math.max(4, Math.min(24, params.maxAssets ?? 16));
+  const maxAssets = Math.max(4, Math.min(48, params.maxAssets ?? 24));
 
   const rootAssets = await prisma.contentAsset.findMany({
     where: {
       contentBlockId: params.blockId,
       clientId: params.clientId,
-      folderId: null,
+      ...(params.includeSubfolders ? {} : { folderId: null }),
       trashedAt: null,
       mediaKind: { in: ["PHOTO", "VIDEO"] },
     },
@@ -228,27 +253,27 @@ export async function indexRootBlockAssetsWithGemini(params: {
   const pickedPhotos = sampleDistributed(unindexedPhotos, photoBudget);
 
   const candidates = [...pickedVideos, ...pickedPhotos];
-  const withThumbs: Array<{
-    asset: (typeof candidates)[number];
-    b64: string;
-  }> = [];
-
-  for (const asset of candidates) {
-    try {
-      const thumbPath = await getOrCreateThumbnail({
-        assetId: asset.id,
-        storagePath: asset.storagePath,
-        mediaKind: asset.mediaKind as MediaKind,
-        variant: "sm",
-      });
-      if (!thumbPath) continue;
-      const buf = await fsp.readFile(thumbPath);
-      if (buf.byteLength === 0) continue;
-      withThumbs.push({ asset, b64: buf.toString("base64") });
-    } catch {
-      // Skip if physical source is absent (e.g. remote-only media in local dev)
-    }
-  }
+  const thumbResults = await Promise.all(
+    candidates.map(async (asset) => {
+      try {
+        const thumbPath = await getOrCreateThumbnail({
+          assetId: asset.id,
+          storagePath: asset.storagePath,
+          mediaKind: asset.mediaKind as MediaKind,
+          variant: "sm",
+        });
+        if (!thumbPath) return null;
+        const buf = await fsp.readFile(thumbPath);
+        if (buf.byteLength === 0) return null;
+        return { asset, b64: buf.toString("base64") };
+      } catch {
+        return null;
+      }
+    })
+  );
+  const withThumbs = thumbResults.filter(
+    (x): x is { asset: (typeof candidates)[number]; b64: string } => x !== null
+  );
 
   if (withThumbs.length === 0) {
     console.warn("[mediaVisualIndexer] No thumbnails generated for candidates", {
@@ -262,22 +287,28 @@ export async function indexRootBlockAssetsWithGemini(params: {
   let indexedNow = 0;
 
   const BATCH_SIZE = 8;
+  const batches: Array<typeof withThumbs> = [];
   for (let offset = 0; offset < withThumbs.length; offset += BATCH_SIZE) {
-    const batch = withThumbs.slice(offset, offset + BATCH_SIZE);
+    batches.push(withThumbs.slice(offset, offset + BATCH_SIZE));
+  }
+
+  const processBatch = async (batch: typeof withThumbs): Promise<number> => {
     const parts: Part[] = [
       {
-        text: `Analiza estas ${batch.length} miniaturas reales de la carpeta "Raíz del bloque" de un proyecto de vídeo.
-Para CADA imagen (identificada por su índice numérico "idx" del 1 al ${batch.length}), describe qué se ve realmente (producto/comida/plato, acción, encuadre, iluminación y potencial viral) para que un Director IA pueda proponer escenas reales sin inventar tomas.
+        text: `Analiza literalmente estas ${batch.length} miniaturas reales de un proyecto de vídeo.
+REGLA CRÍTICA DE PRECISIÓN VISUAL: describe ÚNICAMENTE lo que se ve de verdad en la foto/fotograma. NUNCA asumas ni confundas platos o formas:
+- Distingue claramente entre: arepa (redonda y plana, en parrilla/plancha o rellena), empanada (forma de media luna dorada/frita), tequeño/dedito, patacón, plato completo, bebida/jugo, salsa/ají, preparación en cocina, fachada/local, equipo/clientes o toma oscura/borrosa.
+- Incluye en "tags" el sustantivo exacto de lo que aparece (ej. ["arepa", "parrilla", "horno"] o ["empanada", "frita", "dorada", "aji"]).
 
-Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
+Devuelve ÚNICAMENTE un JSON array válido con este formato estricto para CADA imagen ("idx" del 1 al ${batch.length}):
 [
   {
     "idx": 1,
-    "summary": "Descripción visual concreta en español (máx 120 caracteres)",
+    "summary": "Descripción visual literal y concreta en español (máx 120 caracteres)",
     "shotType": "macro | detalle | plano_medio | general | ambiente",
     "suggestedRole": "hook | showcase | proof | cta | transition",
     "visualScore": 8,
-    "tags": ["empanada", "aji", "crujiente"]
+    "tags": ["empanada", "dorada", "aji"]
   }
 ]`,
       },
@@ -366,7 +397,7 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
           ? Math.max(1, Math.min(10, Math.round(Number(row.visualScore))))
           : 6,
         tags: Array.isArray(row.tags)
-          ? row.tags.map(String).filter(Boolean).slice(0, 6)
+          ? row.tags.map(String).filter(Boolean).slice(0, 8)
           : [],
       };
 
@@ -377,7 +408,6 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
           aiMetaJson: JSON.stringify(meta),
         },
       });
-      indexedNow += 1;
       batchMatched += 1;
     }
 
@@ -388,11 +418,283 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
         sample: JSON.stringify(rows[0]).slice(0, 240),
       });
     }
+
+    return batchMatched;
+  };
+
+  // Run up to 3 Vision batches concurrently for fast ~3s scans of 24-48 thumbnails
+  const CONCURRENCY = 3;
+  for (let i = 0; i < batches.length; i += CONCURRENCY) {
+    const slice = batches.slice(i, i + CONCURRENCY);
+    const counts = await Promise.all(slice.map((b) => processBatch(b)));
+    indexedNow += counts.reduce((sum, n) => sum + n, 0);
   }
 
   return {
     indexedNow,
     totalRoot,
     alreadyIndexed: alreadyIndexed + indexedNow,
+  };
+}
+
+const QUERY_STOPWORDS = new Set([
+  "para",
+  "como",
+  "este",
+  "esta",
+  "estos",
+  "estas",
+  "unos",
+  "unas",
+  "con",
+  "sin",
+  "por",
+  "del",
+  "las",
+  "los",
+  "una",
+  "uno",
+  "que",
+  "sobre",
+  "sobre",
+  "hacia",
+  "donde",
+  "desde",
+  "pero",
+  "todo",
+  "toda",
+  "todos",
+  "todas",
+  "hacer",
+  "quiero",
+  "crea",
+  "crear",
+  "video",
+  "videos",
+  "reel",
+  "reels",
+  "tiktok",
+  "shorts",
+  "viral",
+  "virales",
+  "escena",
+  "escenas",
+  "guion",
+  "hook",
+  "gancho",
+  "plano",
+  "planos",
+  "toma",
+  "tomas",
+  "clip",
+  "clips",
+  "modo",
+  "director",
+  "grill",
+  "activa",
+  "primero",
+  "investiga",
+  "tendencias",
+  "internet",
+  "cliente",
+  "concepto",
+  "inspecciona",
+  "catalogo",
+  "visual",
+  "real",
+  "reales",
+  "raiz",
+  "bloque",
+  "rasgos",
+  "activos",
+  "referencia",
+  "propon",
+  "basada",
+  "archivos",
+  "validar",
+  "validarla",
+  "montaje",
+  "editar",
+  "edicion",
+  "mejores",
+  "mejor",
+  "nuevo",
+  "nuevos",
+  "indexa",
+  "indexar",
+  "medios",
+  "carpeta",
+  "subtitulos",
+]);
+
+function normalizeText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+export function extractVisualQueryKeywords(rawQuery: string): string[] {
+  const norm = normalizeText(rawQuery);
+  const words = norm.match(/[a-z0-9]{3,}/g) ?? [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+
+  for (const w of words) {
+    if (QUERY_STOPWORDS.has(w)) continue;
+    // Basic Spanish plural stem (empanadas -> empanada, arepas -> arepa, jugos -> jugo)
+    const stem =
+      w.length > 5 && w.endsWith("es") && !w.endsWith("tes")
+        ? w.slice(0, -2)
+        : w.length > 4 && w.endsWith("s")
+          ? w.slice(0, -1)
+          : w;
+    if (QUERY_STOPWORDS.has(stem)) continue;
+    if (!seen.has(stem)) {
+      seen.add(stem);
+      out.push(stem);
+    }
+    if (out.length >= 6) break;
+  }
+  return out;
+}
+
+export async function searchVisualMediaForQuery(params: {
+  blockId: string;
+  clientId: string;
+  apiKey: string;
+  query: string;
+  mediaKind?: "ALL" | "VIDEO" | "PHOTO";
+  maxScan?: number;
+  minMatches?: number;
+}): Promise<VisualMediaSearchResult> {
+  const keywords = extractVisualQueryKeywords(params.query);
+  const minMatches = Math.max(1, Math.min(12, params.minMatches ?? 4));
+  const maxScan = Math.max(8, Math.min(48, params.maxScan ?? 32));
+  const kindFilter: MediaKind[] =
+    params.mediaKind === "VIDEO"
+      ? ["VIDEO"]
+      : params.mediaKind === "PHOTO"
+        ? ["PHOTO"]
+        : ["PHOTO", "VIDEO"];
+
+  const loadAndRank = async () => {
+    const rows = await prisma.contentAsset.findMany({
+      where: {
+        contentBlockId: params.blockId,
+        clientId: params.clientId,
+        trashedAt: null,
+        mediaKind: { in: kindFilter },
+      },
+      select: {
+        id: true,
+        fileName: true,
+        mediaKind: true,
+        folderId: true,
+        aiSummary: true,
+        aiMetaJson: true,
+        caption: true,
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    const totalAssets = rows.length;
+    const indexedRows = rows.filter(
+      (r) => typeof r.aiSummary === "string" && r.aiSummary.trim().length > 0
+    );
+
+    const scored: VisualSearchMatch[] = indexedRows.map((r) => {
+      const meta = parseAssetVisualMeta(r.aiMetaJson);
+      const tags = meta?.tags ?? [];
+      const searchable = normalizeText(
+        `${r.aiSummary ?? ""} ${tags.join(" ")} ${r.caption ?? ""} ${r.fileName}`
+      );
+      const matchedTerms: string[] = [];
+      let matchScore = 0;
+
+      for (const kw of keywords) {
+        if (searchable.includes(kw)) {
+          matchedTerms.push(kw);
+          // Boost tag/summary exact hits heavily
+          const inTags = normalizeText(tags.join(" ")).includes(kw);
+          const inSummary = normalizeText(r.aiSummary ?? "").includes(kw);
+          matchScore += (inTags ? 4 : 0) + (inSummary ? 3 : 1);
+        }
+      }
+
+      const visualScore = meta?.visualScore ?? 6;
+      const rootBonus = r.folderId === null ? 0.5 : 0;
+
+      return {
+        id: r.id,
+        fileName: r.fileName,
+        mediaKind: r.mediaKind,
+        folderId: r.folderId,
+        aiSummary: r.aiSummary!.trim(),
+        shotType: meta?.shotType ?? "general",
+        suggestedRole: meta?.suggestedRole ?? "showcase",
+        visualScore,
+        tags,
+        matchedTerms,
+        matchScore: matchScore > 0 ? matchScore * 10 + visualScore + rootBonus : 0,
+      };
+    });
+
+    const matches = scored
+      .filter((s) => s.matchScore > 0)
+      .sort((a, b) => b.matchScore - a.matchScore);
+
+    const topIndexedFallback = [...scored]
+      .sort((a, b) => b.visualScore - a.visualScore)
+      .slice(0, 12);
+
+    return {
+      totalAssets,
+      totalIndexed: indexedRows.length,
+      unindexedRootCount: rows.filter(
+        (r) => r.folderId === null && (!r.aiSummary || !r.aiSummary.trim())
+      ).length,
+      matches,
+      topIndexedFallback,
+    };
+  };
+
+  let state = await loadAndRank();
+  let indexedNow = 0;
+
+  if (
+    (keywords.length > 0 && state.matches.length < minMatches) ||
+    state.totalIndexed < Math.min(12, state.totalAssets)
+  ) {
+    if (state.unindexedRootCount > 0) {
+      const scanRes = await indexRootBlockAssetsWithGemini({
+        blockId: params.blockId,
+        clientId: params.clientId,
+        apiKey: params.apiKey,
+        maxAssets: maxScan,
+      });
+      indexedNow += scanRes.indexedNow;
+      state = await loadAndRank();
+    } else if (state.totalIndexed < state.totalAssets && state.matches.length < minMatches) {
+      const scanRes = await indexRootBlockAssetsWithGemini({
+        blockId: params.blockId,
+        clientId: params.clientId,
+        apiKey: params.apiKey,
+        maxAssets: Math.min(24, maxScan),
+        includeSubfolders: true,
+      });
+      indexedNow += scanRes.indexedNow;
+      state = await loadAndRank();
+    }
+  }
+
+  return {
+    query: params.query,
+    keywords,
+    matches: state.matches.slice(0, 18),
+    topIndexedFallback: state.topIndexedFallback,
+    indexedNow,
+    totalIndexed: state.totalIndexed,
+    totalAssets: state.totalAssets,
   };
 }

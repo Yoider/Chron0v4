@@ -191,6 +191,7 @@ export function serializeAsset(row: {
   storagePath: string;
   uploadedBy: string;
   caption: string | null;
+  aiSummary?: string | null;
   trashedAt?: Date | null;
   createdAt: Date;
 }): ContentAsset {
@@ -206,6 +207,7 @@ export function serializeAsset(row: {
     storagePath: row.storagePath,
     uploadedBy: row.uploadedBy,
     caption: row.caption,
+    aiSummary: row.aiSummary ?? null,
     trashedAt: row.trashedAt ? row.trashedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };

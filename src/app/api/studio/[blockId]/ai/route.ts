@@ -40,14 +40,18 @@ import {
   type ViralTrendBrief,
 } from "@/lib/studio/referenceVideoAnalyzer";
 import {
+  extractVisualQueryKeywords,
   indexRootBlockAssetsWithGemini,
   parseAssetVisualMeta,
+  searchVisualMediaForQuery,
 } from "@/lib/studio/mediaVisualIndexer";
 
 export interface GrillSceneOptionItem {
   label: string;
   assetId?: string;
+  fileName?: string;
   visualNote?: string;
+  verifiedSummary?: string;
 }
 
 export interface GrillSceneProposal {
@@ -620,6 +624,29 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: "search_visual_media",
+    description:
+      "Busca tomas REALES y verificadas visualmente que coincidan con un producto, plato o acción concreta (ej. 'empanada', 'aji', 'local', 'arepa'). Si aún hay pocas coincidencias indexadas, escanea automáticamente un nuevo lote de miniaturas con visión IA y devuelve solo resultados reales con su descripción visual literal.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: {
+          type: Type.STRING,
+          description: "Qué buscas ver realmente en el fotograma (ej. 'empanada dorada', 'aji', 'fachada local')",
+        },
+        mediaKind: {
+          type: Type.STRING,
+          description: "ALL | VIDEO | PHOTO (por defecto ALL)",
+        },
+        maxScan: {
+          type: Type.NUMBER,
+          description: "Máximo de archivos nuevos a escanear si faltan coincidencias (por defecto 32, máx 48)",
+        },
+      },
+      required: ["query"],
+    },
+  },
+  {
     name: "index_root_media",
     description:
       "Escanea e indexa visualmente (qué plato/producto, tipo de plano, rol ideal y puntuación) los archivos activos en Raíz del bloque para elegir tomas reales con precisión.",
@@ -766,29 +793,46 @@ export async function POST(req: NextRequest, context: RouteContext) {
     let trendBrief: ViralTrendBrief | null = null;
     let grillProposal: GrillSceneProposal | null = null;
 
-    // Auto-index a distributed batch of Raíz del bloque thumbnails when planning scenes / grill-me
+    // Auto-index & topic-match Raíz del bloque thumbnails when planning scenes / grill-me
     const wantsVisualContext =
-      /(grill-me|director|escena|empanad|reel|montaje|indexa|analiza.*(archivo|foto|video|raiz|medios))/i.test(
+      /(grill-me|director|escena|empanad|arep|plato|comida|reel|montaje|indexa|busca.*(toma|foto|video|clip)|analiza.*(archivo|foto|video|raiz|medios))/i.test(
         body.prompt
       );
     let lastIndexInfo = "";
+    const promptKeywords = extractVisualQueryKeywords(body.prompt);
     if (wantsVisualContext) {
       try {
-        const idxStats = await indexRootBlockAssetsWithGemini({
-          blockId: block.id,
-          clientId: block.clientId,
-          apiKey,
-          maxAssets: 16,
-        });
-        if (idxStats.indexedNow > 0) {
-          lastIndexInfo = `Indexados ahora ${idxStats.indexedNow} archivos nuevos de Raíz del bloque (${idxStats.alreadyIndexed}/${idxStats.totalRoot} con índice visual).`;
+        if (promptKeywords.length > 0) {
+          const searchRes = await searchVisualMediaForQuery({
+            blockId: block.id,
+            clientId: block.clientId,
+            apiKey,
+            query: body.prompt,
+            maxScan: 32,
+            minMatches: 4,
+          });
+          if (searchRes.indexedNow > 0) {
+            mediaMutated = true;
+          }
+          lastIndexInfo = `Búsqueda visual para "${promptKeywords.join(", ")}": ${searchRes.matches.length} coincidencias verificadas (indexados ahora ${searchRes.indexedNow}, total ${searchRes.totalIndexed}/${searchRes.totalAssets}).`;
+        } else {
+          const idxStats = await indexRootBlockAssetsWithGemini({
+            blockId: block.id,
+            clientId: block.clientId,
+            apiKey,
+            maxAssets: 24,
+          });
+          if (idxStats.indexedNow > 0) {
+            mediaMutated = true;
+            lastIndexInfo = `Indexados ahora ${idxStats.indexedNow} archivos nuevos de Raíz del bloque (${idxStats.alreadyIndexed}/${idxStats.totalRoot} con índice visual).`;
+          }
         }
       } catch {
-        // Non-fatal fallback to filename catalog
+        // Non-fatal fallback
       }
     }
 
-    const loadRootVisualCatalog = async (): Promise<string> => {
+    const loadRootVisualCatalog = async (topicQuery?: string): Promise<string> => {
       const rootRows = await prisma.contentAsset.findMany({
         where: {
           contentBlockId: block.id,
@@ -809,28 +853,79 @@ export async function POST(req: NextRequest, context: RouteContext) {
         orderBy: { createdAt: "desc" },
       });
 
-      const enriched = rootRows.map((a) => {
+      const keywords = extractVisualQueryKeywords(topicQuery ?? body.prompt);
+      const norm = (s: string) =>
+        s
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .toLowerCase();
+
+      const indexedRows = rootRows.filter(
+        (a) => typeof a.aiSummary === "string" && a.aiSummary.trim().length > 0
+      );
+      const unindexedCount = rootRows.length - indexedRows.length;
+
+      const enriched = indexedRows.map((a) => {
         const meta = parseAssetVisualMeta(a.aiMetaJson);
-        return { a, meta, score: meta?.visualScore ?? (a.mediaKind === "VIDEO" ? 5 : 2) };
-      });
-      enriched.sort((x, y) => {
-        const xIdx = x.a.aiSummary ? 1 : 0;
-        const yIdx = y.a.aiSummary ? 1 : 0;
-        if (xIdx !== yIdx) return yIdx - xIdx;
-        return y.score - x.score;
+        const tags = meta?.tags ?? [];
+        const hay = norm(`${a.aiSummary ?? ""} ${tags.join(" ")} ${a.caption ?? ""} ${a.fileName}`);
+        const hits = keywords.filter((k) => hay.includes(k));
+        return {
+          a,
+          meta,
+          tags,
+          hits,
+          score: meta?.visualScore ?? 6,
+        };
       });
 
-      return enriched
-        .slice(0, 75)
-        .map(({ a, meta }) => {
-          if (a.aiSummary && meta) {
-            return `* [${a.id}] ${a.fileName} (${a.mediaKind}) -> "${a.aiSummary}" | plano=${meta.shotType} | rol=${meta.suggestedRole} | score=${meta.visualScore}/10`;
-          }
-          return `* [${a.id}] ${a.fileName} (${a.mediaKind}, ${Math.round(
-            a.sizeBytes / 1024
-          )} KB${a.caption ? `, nota: ${a.caption}` : ", pendiente de índice visual"})`;
-        })
-        .join("\n");
+      const topicMatches = enriched
+        .filter((x) => x.hits.length > 0)
+        .sort((x, y) => {
+          if (y.hits.length !== x.hits.length) return y.hits.length - x.hits.length;
+          return y.score - x.score;
+        });
+      const topicMatchIds = new Set(topicMatches.map((x) => x.a.id));
+
+      const others = enriched
+        .filter((x) => !topicMatchIds.has(x.a.id))
+        .sort((x, y) => y.score - x.score);
+
+      const formatLine = ({ a, meta, tags }: (typeof enriched)[number]) =>
+        `* [${a.id}] ${a.fileName} (${a.mediaKind}) -> VERIFICADO: "${a.aiSummary}" | tags=[${tags.join(", ")}] | plano=${meta?.shotType ?? "general"} | rol=${meta?.suggestedRole ?? "showcase"} | score=${meta?.visualScore ?? 6}/10`;
+
+      const sections: string[] = [];
+      if (keywords.length > 0) {
+        if (topicMatches.length > 0) {
+          sections.push(
+            `🎯 COINCIDENCIAS VISUALES VERIFICADAS PARA (${keywords.join(", ")}):\n${topicMatches
+              .slice(0, 25)
+              .map(formatLine)
+              .join("\n")}`
+          );
+        } else {
+          sections.push(
+            `⚠️ Aún hay 0 coincidencias verificadas para (${keywords.join(", ")}) entre los ${indexedRows.length} archivos analizados. Llama a \`search_visual_media\` con ese tema para escanear más lotes antes de proponer escenas.`
+          );
+        }
+      }
+
+      if (others.length > 0) {
+        sections.push(
+          `✅ OTRAS TOMAS VERIFICADAS VISUALMENTE EN RAÍZ (${indexedRows.length}/${rootRows.length} indexados):\n${others
+            .slice(0, 40)
+            .map(formatLine)
+            .join("\n")}`
+        );
+      }
+
+      if (unindexedCount > 0) {
+        sections.push(
+          `⏳ Quedan ${unindexedCount} archivos en Raíz aún SIN análisis visual (NO los propongas a ciegas en grill-me; llama a \`search_visual_media\` o \`index_root_media\` para analizarlos primero).`
+        );
+      }
+
+      return sections.join("\n\n");
     };
 
     const rootVisualCatalog = await loadRootVisualCatalog();
@@ -887,7 +982,11 @@ MODO DIRECTOR IA (/grill-me) + CEREBRO DE REFERENCIAS + CATÁLOGO VISUAL REAL:
    - Primero ejecuta \`research_viral_trends\` para investigar el algoritmo y formatos ganadores reales de ese concepto/nicho.
    - Si el Catálogo Visual Real de Raíz del bloque todavía tiene muchos archivos sin índice visual o el usuario pide escanear más tomas, llama a \`index_root_media\`.
    - Respeta EXCLUSIVAMENTE los rasgos marcados como ACTIVOS en el Cerebro de Vídeos de Referencia de abajo.
-   - **REGLA OBLIGATORIA DE ESCENAS REALES:** al llamar a \`propose_grill_scene\`, NUNCA inventes planos que no existan en los archivos reales del bloque. Basa las 2-3 opciones (\`optionItems\` y \`options\`) directamente en archivos concretos del **CATÁLOGO VISUAL REAL DE RAÍZ DEL BLOQUE**, incluyendo en cada \`optionItems[i]\` su \`assetId\` real, un \`label\` descriptivo (ej. "Opción A: Macro empanada con ají (IMG_3817.JPG)") y su \`visualNote\`, además de listar esos \`assetId\` en \`suggestedAssetIds\`.
+   - **REGLA OBLIGATORIA DE PRECISIÓN VISUAL (PROHIBIDO INVENTAR O CONFUNDIR PLATOS):**
+     1. Antes de llamar a \`propose_grill_scene\`, si necesitas tomas de un tema/producto concreto (ej. "empanada", "ají", "bebida", "local") y no hay al menos 3 coincidencias verificadas en la sección 🎯 de abajo, DEBES llamar primero a \`search_visual_media(query="...")\` para escanear nuevos lotes de miniaturas hasta encontrar tomas reales de ese producto.
+     2. **NUNCA** asignes un \`assetId\` cuya descripción \`VERIFICADO\` muestre otra cosa (por ejemplo, NUNCA propongas una foto de **arepa** diciendo que es una **empanada**). El \`label\` y \`visualNote\` de cada opción deben coincidir fielmente con lo que realmente se ve en su campo \`VERIFICADO\`.
+     3. **NUNCA** elijas un archivo sin índice visual (\`VERIFICADO\`) para \`propose_grill_scene\`. Si tras llamar a \`search_visual_media\` siguen sin aparecer tomas reales del producto pedido, indícalo con total honestidad al usuario (mostrando qué sí apareció en los archivos escaneados y ofreciendo seguir escaneando más lotes o que el usuario cambie la toma desde el selector de la tarjeta).
+     4. En cada \`optionItems[i]\`, incluye su \`assetId\` real verificado, un \`label\` descriptivo fiel a la imagen y su \`visualNote\`, además de listar esos mismos \`assetId\` en \`suggestedAssetIds\`.
    - Avanza **escena por escena (1 recorte por turno)** llamando a \`propose_grill_scene\` para que el usuario elija qué toma real usar, modifique el guión/descripción o apruebe antes de pasar a la siguiente escena.
 2. Cuando el usuario apruebe o edite una escena del grill-me:
    - Llama INMEDIATAMENTE a \`add_script_block\` para guardar ese bloque confirmado en la pista **S1 Guión (IA)** y, usando el \`assetId\` elegido por el usuario (o el de \`suggestedAssetIds\`), añade también su clip visual en \`V1\` y subtítulo en \`T1\` (aplicando zoom/encuadre con \`transform_clip\` si los rasgos activos lo indican).
@@ -1531,14 +1630,62 @@ ${
             })
           );
           resultMsg = res.appliedLabels.join("; ") || "Bloque S1 actualizado";
+        } else if (name === "search_visual_media") {
+          const queryStr = String(args.query ?? "").trim() || body.prompt;
+          const mediaKindArg =
+            args.mediaKind === "VIDEO" || args.mediaKind === "PHOTO"
+              ? args.mediaKind
+              : "ALL";
+          const maxScanArg =
+            typeof args.maxScan === "number" ? args.maxScan : 32;
+          const searchRes = await searchVisualMediaForQuery({
+            blockId: block.id,
+            clientId: block.clientId,
+            apiKey,
+            query: queryStr,
+            mediaKind: mediaKindArg,
+            maxScan: maxScanArg,
+            minMatches: 4,
+          });
+          if (searchRes.indexedNow > 0) {
+            mediaMutated = true;
+          }
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_vsearch`,
+            label: `Búsqueda visual "${queryStr.slice(0, 26)}": ${searchRes.matches.length} coincidencia(s) (${searchRes.totalIndexed}/${searchRes.totalAssets})`,
+            clipIds: [],
+          });
+          if (searchRes.matches.length > 0) {
+            const lines = searchRes.matches
+              .slice(0, 14)
+              .map(
+                (m) =>
+                  `* [${m.id}] ${m.fileName} (${m.mediaKind}) -> VERIFICADO: "${m.aiSummary}" | tags=[${m.tags.join(", ")}] | plano=${m.shotType} | rol=${m.suggestedRole} | score=${m.visualScore}/10`
+              )
+              .join("\n");
+            resultMsg = `Encontradas ${searchRes.matches.length} tomas REALES verificadas para "${queryStr}" (indexados ahora ${searchRes.indexedNow}, total ${searchRes.totalIndexed}/${searchRes.totalAssets}):\n${lines}`;
+          } else {
+            const fallbackLines = searchRes.topIndexedFallback
+              .slice(0, 8)
+              .map(
+                (m) =>
+                  `* [${m.id}] ${m.fileName} (${m.mediaKind}) -> VERIFICADO: "${m.aiSummary}" | tags=[${m.tags.join(", ")}]`
+              )
+              .join("\n");
+            const remaining = Math.max(0, searchRes.totalAssets - searchRes.totalIndexed);
+            resultMsg = `No se encontraron coincidencias literales para "${queryStr}" en los ${searchRes.totalIndexed}/${searchRes.totalAssets} archivos analizados (quedan ${remaining} sin escanear). Lo que SÍ apareció en los archivos verificados:\n${fallbackLines || "(ninguno)"}\nNO etiquetes ninguno de estos archivos como "${queryStr}" si no corresponde; puedes llamar a search_visual_media de nuevo para escanear otro lote o avisar al usuario honestamente.`;
+          }
         } else if (name === "index_root_media") {
           const stats = await indexRootBlockAssetsWithGemini({
             blockId: block.id,
             clientId: block.clientId,
             apiKey,
             maxAssets:
-              typeof args.maxAssets === "number" ? args.maxAssets : 16,
+              typeof args.maxAssets === "number" ? args.maxAssets : 24,
           });
+          if (stats.indexedNow > 0) {
+            mediaMutated = true;
+          }
           const refreshedCatalog = await loadRootVisualCatalog();
           executedOps.push({
             id: `${Date.now()}_${executedOps.length}_idx`,
@@ -1550,6 +1697,29 @@ ${
           const rawOptionItems = Array.isArray(args.optionItems)
             ? args.optionItems
             : [];
+          const candidateIds = new Set<string>();
+          for (const raw of rawOptionItems) {
+            if (raw && typeof raw === "object") {
+              const id = String((raw as Record<string, unknown>).assetId ?? "").trim();
+              if (id && assetById.has(id)) candidateIds.add(id);
+            }
+          }
+          if (Array.isArray(args.suggestedAssetIds)) {
+            for (const rawId of args.suggestedAssetIds) {
+              const id = String(rawId ?? "").trim();
+              if (id && assetById.has(id)) candidateIds.add(id);
+            }
+          }
+
+          const freshDbAssets =
+            candidateIds.size > 0
+              ? await prisma.contentAsset.findMany({
+                  where: { id: { in: Array.from(candidateIds) } },
+                  select: { id: true, fileName: true, aiSummary: true },
+                })
+              : [];
+          const freshById = new Map(freshDbAssets.map((a) => [a.id, a]));
+
           const optionItems: GrillSceneOptionItem[] = rawOptionItems
             .map((raw): GrillSceneOptionItem | null => {
               if (!raw || typeof raw !== "object") return null;
@@ -1559,11 +1729,18 @@ ${
               const rawId =
                 typeof obj.assetId === "string" ? obj.assetId.trim() : "";
               const assetId = rawId && assetById.has(rawId) ? rawId : undefined;
+              const dbAsset = assetId ? freshById.get(assetId) : undefined;
               const visualNote =
                 typeof obj.visualNote === "string" && obj.visualNote.trim()
                   ? obj.visualNote.trim().slice(0, 220)
                   : undefined;
-              return { label: label.slice(0, 140), assetId, visualNote };
+              return {
+                label: label.slice(0, 140),
+                assetId,
+                fileName: dbAsset?.fileName ?? (assetId ? assetById.get(assetId)?.fileName : undefined),
+                visualNote,
+                verifiedSummary: dbAsset?.aiSummary?.trim() || undefined,
+              };
             })
             .filter((x): x is GrillSceneOptionItem => x !== null)
             .slice(0, 4);

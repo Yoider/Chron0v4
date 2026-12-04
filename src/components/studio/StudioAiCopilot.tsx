@@ -136,12 +136,14 @@ function TrendBriefCard({ brief }: { brief: ViralTrendBrief }) {
 
 function GrillSceneCard({
   proposal,
+  assets,
   thumbUrl,
   loading,
   resolvedLabel,
   onApprove,
 }: {
   proposal: GrillSceneProposal;
+  assets: ContentAsset[];
   thumbUrl: (assetId: string) => string;
   loading: boolean;
   resolvedLabel?: string;
@@ -159,6 +161,27 @@ function GrillSceneCard({
     proposal.optionItems?.find((o) => o.assetId)?.assetId ??
       proposal.suggestedAssetIds[0]
   );
+  const [showAssetPicker, setShowAssetPicker] = useState(false);
+  const [assetFilter, setAssetFilter] = useState("");
+
+  const pickedAsset = selectedAssetId
+    ? assets.find((a) => a.id === selectedAssetId)
+    : undefined;
+
+  const filteredPickerAssets = showAssetPicker
+    ? assets
+        .filter((a) => {
+          if (a.mediaKind !== "PHOTO" && a.mediaKind !== "VIDEO") return false;
+          const q = assetFilter.trim().toLowerCase();
+          if (!q) return true;
+          return (
+            a.fileName.toLowerCase().includes(q) ||
+            (a.aiSummary ?? "").toLowerCase().includes(q) ||
+            (a.caption ?? "").toLowerCase().includes(q)
+          );
+        })
+        .slice(0, 24)
+    : [];
 
   return (
     <div className="rounded-[6px] bg-[#100d15] border border-[#38bdf8]/50 p-2.5 space-y-2">
@@ -189,6 +212,11 @@ function GrillSceneCard({
             const active =
               chosenOption === item.label ||
               (item.assetId !== undefined && selectedAssetId === item.assetId);
+            const verifiedText =
+              item.verifiedSummary ||
+              (item.assetId
+                ? assets.find((a) => a.id === item.assetId)?.aiSummary ?? undefined
+                : undefined);
             return (
               <button
                 key={`${item.label}_${idx}`}
@@ -214,7 +242,7 @@ function GrillSceneCard({
                 }`}
               >
                 {item.assetId && (
-                  <div className="w-10 h-10 rounded-[4px] overflow-hidden border border-[#4a454d] shrink-0 bg-[#07050c]">
+                  <div className="w-14 h-14 rounded-[4px] overflow-hidden border border-[#4a454d] shrink-0 bg-[#07050c]">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
                       src={thumbUrl(item.assetId)}
@@ -223,7 +251,7 @@ function GrillSceneCard({
                     />
                   </div>
                 )}
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 space-y-0.5">
                   <p
                     className={`stitch-label-micro leading-snug ${
                       active ? "text-[#7dd3fc]" : "text-[#e7e0ec]"
@@ -232,8 +260,13 @@ function GrillSceneCard({
                     {item.label}
                   </p>
                   {item.visualNote && (
-                    <p className="stitch-body-sm text-[#ccc4ce] leading-tight mt-0.5 line-clamp-2">
+                    <p className="stitch-body-sm text-[#ccc4ce] leading-tight line-clamp-2">
                       {item.visualNote}
+                    </p>
+                  )}
+                  {verifiedText && (
+                    <p className="stitch-label-micro text-[#9c8bb8] leading-tight line-clamp-1">
+                      👁 {verifiedText}
                     </p>
                   )}
                 </div>
@@ -272,37 +305,107 @@ function GrillSceneCard({
         )
       )}
 
-      {proposal.suggestedAssetIds.length > 0 && (
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="stitch-label-micro text-[#9c8bb8]">
-            Tomas reales:
-          </span>
-          {proposal.suggestedAssetIds.slice(0, 5).map((id) => {
-            const isPicked = selectedAssetId === id;
-            return (
-              <button
-                key={id}
-                type="button"
-                disabled={Boolean(resolvedLabel) || loading}
-                onClick={() => setSelectedAssetId(id)}
-                title="Seleccionar esta toma real para V1"
-                className={`w-9 h-9 rounded-[4px] overflow-hidden border transition-all cursor-pointer ${
-                  isPicked
-                    ? "border-[#38bdf8] ring-2 ring-[#38bdf8]/60 scale-105"
-                    : "border-[#4a454d] opacity-80 hover:opacity-100"
-                }`}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={thumbUrl(id)}
-                  alt="Toma real"
-                  className="w-full h-full object-cover"
-                />
-              </button>
-            );
-          })}
+      <div className="space-y-1.5">
+        <div className="flex items-center justify-between gap-1.5 flex-wrap">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="stitch-label-micro text-[#9c8bb8]">
+              Tomas reales:
+            </span>
+            {proposal.suggestedAssetIds.slice(0, 5).map((id) => {
+              const isPicked = selectedAssetId === id;
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={Boolean(resolvedLabel) || loading}
+                  onClick={() => setSelectedAssetId(id)}
+                  title="Seleccionar esta toma real para V1"
+                  className={`w-10 h-10 rounded-[4px] overflow-hidden border transition-all cursor-pointer ${
+                    isPicked
+                      ? "border-[#38bdf8] ring-2 ring-[#38bdf8]/60 scale-105"
+                      : "border-[#4a454d] opacity-80 hover:opacity-100"
+                  }`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={thumbUrl(id)}
+                    alt="Toma real"
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+              );
+            })}
+          </div>
+
+          {!resolvedLabel && assets.length > 0 && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => setShowAssetPicker((v) => !v)}
+              className="px-2 py-0.5 rounded-[4px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/50 stitch-label-micro uppercase text-[#d7bdec] cursor-pointer"
+            >
+              {showAssetPicker ? "Cerrar" : "Cambiar toma"}
+            </button>
+          )}
         </div>
-      )}
+
+        {pickedAsset && (
+          <p className="stitch-label-micro text-[#7dd3fc] truncate">
+            Seleccionada: {pickedAsset.fileName}
+            {pickedAsset.aiSummary ? ` · ${pickedAsset.aiSummary}` : ""}
+          </p>
+        )}
+
+        {showAssetPicker && !resolvedLabel && (
+          <div className="p-2 rounded-[5px] bg-[#161220] border border-[#4a454d] space-y-1.5">
+            <input
+              type="text"
+              value={assetFilter}
+              onChange={(e) => setAssetFilter(e.target.value)}
+              placeholder="Filtrar por nombre o qué se ve (ej. empanada, VID...)"
+              className="w-full bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[4px] px-2 py-1 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
+            />
+            <div className="grid grid-cols-4 gap-1 max-h-36 overflow-y-auto">
+              {filteredPickerAssets.map((a) => {
+                const isPicked = selectedAssetId === a.id;
+                return (
+                  <button
+                    key={a.id}
+                    type="button"
+                    title={`${a.fileName}${a.aiSummary ? ` — ${a.aiSummary}` : ""}`}
+                    onClick={() => {
+                      setSelectedAssetId(a.id);
+                      setChosenOption(`Toma manual: ${a.fileName}`);
+                      setShowAssetPicker(false);
+                    }}
+                    className={`relative aspect-square rounded-[4px] overflow-hidden border cursor-pointer ${
+                      isPicked
+                        ? "border-[#38bdf8] ring-2 ring-[#38bdf8]/60"
+                        : "border-[#4a454d] hover:border-[#d7bdec]"
+                    }`}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={thumbUrl(a.id)}
+                      alt={a.fileName}
+                      loading="lazy"
+                      className="w-full h-full object-cover"
+                    />
+                    <span className="absolute bottom-0 inset-x-0 bg-[#07050c]/80 text-[8px] font-mono text-[#e7e0ec] truncate px-0.5">
+                      {a.fileName}
+                    </span>
+                  </button>
+                );
+              })}
+              {filteredPickerAssets.length === 0 && (
+                <p className="col-span-4 stitch-label-micro text-[#9c8bb8] py-2 text-center">
+                  Sin coincidencias.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
 
       {resolvedLabel ? (
         <p className="stitch-data-mono text-[#7dd3fc] bg-[#142029] px-2 py-1 rounded-[4px] border border-[#38bdf8]/40">
@@ -2011,6 +2114,7 @@ Ejecuta add_script_block en S1 con estos datos exactos${
             {msg.grillProposal && (
               <GrillSceneCard
                 proposal={msg.grillProposal}
+                assets={assets}
                 thumbUrl={thumbUrl}
                 loading={loading}
                 resolvedLabel={msg.resolvedActionLabel}
