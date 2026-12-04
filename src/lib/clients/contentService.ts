@@ -177,7 +177,9 @@ function serializeFolder(row: {
   };
 }
 
-function serializeAsset(row: {
+export const TRASH_RETENTION_DAYS = 7;
+
+export function serializeAsset(row: {
   id: string;
   contentBlockId: string;
   clientId: string;
@@ -189,6 +191,7 @@ function serializeAsset(row: {
   storagePath: string;
   uploadedBy: string;
   caption: string | null;
+  trashedAt?: Date | null;
   createdAt: Date;
 }): ContentAsset {
   return {
@@ -203,6 +206,7 @@ function serializeAsset(row: {
     storagePath: row.storagePath,
     uploadedBy: row.uploadedBy,
     caption: row.caption,
+    trashedAt: row.trashedAt ? row.trashedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -223,6 +227,7 @@ export function serializeBlock(row: {
   assets: Array<Parameters<typeof serializeAsset>[0]>;
   _count?: { assets: number; deliverables: number };
 }): ContentBlock {
+  const activeAssets = row.assets.filter((a) => !a.trashedAt).map(serializeAsset);
   return {
     id: row.id,
     clientId: row.clientId,
@@ -236,8 +241,8 @@ export function serializeBlock(row: {
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
     folders: (row.folders ?? []).map(serializeFolder),
-    assets: row.assets.map(serializeAsset),
-    _count: row._count,
+    assets: activeAssets,
+    _count: row._count ? { ...row._count, assets: activeAssets.length } : undefined,
   };
 }
 
@@ -293,7 +298,7 @@ export async function listContentBlocks(
     },
     include: {
       folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
-      assets: { orderBy: { createdAt: "desc" } },
+      assets: { where: { trashedAt: null }, orderBy: { createdAt: "desc" } },
       _count: { select: { assets: true, deliverables: true } },
     },
     orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],
@@ -322,7 +327,7 @@ export async function createContentBlock(
     },
     include: {
       folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
-      assets: { orderBy: { createdAt: "desc" } },
+      assets: { where: { trashedAt: null }, orderBy: { createdAt: "desc" } },
       _count: { select: { assets: true, deliverables: true } },
     },
   });
@@ -358,7 +363,7 @@ export async function updateContentBlock(
     },
     include: {
       folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
-      assets: { orderBy: { createdAt: "desc" } },
+      assets: { where: { trashedAt: null }, orderBy: { createdAt: "desc" } },
       _count: { select: { assets: true, deliverables: true } },
     },
   });
@@ -648,6 +653,139 @@ export async function deleteContentAsset(
   await deleteAssetThumbnails(existing.id);
 }
 
+export async function purgeExpiredTrashedAssets(
+  clientId: string,
+  blockId?: string
+): Promise<number> {
+  const cutoff = new Date(Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000);
+  const expired = await prisma.contentAsset.findMany({
+    where: {
+      clientId,
+      ...(blockId ? { contentBlockId: blockId } : {}),
+      trashedAt: { not: null, lte: cutoff },
+    },
+    select: { id: true, storagePath: true },
+  });
+  if (expired.length === 0) return 0;
+
+  await prisma.contentAsset.deleteMany({
+    where: { id: { in: expired.map((a) => a.id) }, clientId },
+  });
+  await Promise.all(
+    expired.map(async (item) => {
+      await deleteMediaFile(item.storagePath);
+      await deleteAssetThumbnails(item.id);
+    })
+  );
+  return expired.length;
+}
+
+export async function trashContentAssets(
+  clientId: string,
+  blockId: string,
+  assetIds: string[]
+): Promise<number> {
+  const cleanIds = Array.from(new Set(assetIds.filter((id) => typeof id === "string" && id.trim())));
+  if (cleanIds.length === 0) return 0;
+  const result = await prisma.contentAsset.updateMany({
+    where: {
+      id: { in: cleanIds },
+      clientId,
+      contentBlockId: blockId,
+      trashedAt: null,
+    },
+    data: { trashedAt: new Date() },
+  });
+  return result.count;
+}
+
+export async function restoreContentAssets(
+  clientId: string,
+  blockId: string,
+  assetIds: string[]
+): Promise<number> {
+  const cleanIds = Array.from(new Set(assetIds.filter((id) => typeof id === "string" && id.trim())));
+  if (cleanIds.length === 0) return 0;
+  const result = await prisma.contentAsset.updateMany({
+    where: {
+      id: { in: cleanIds },
+      clientId,
+      contentBlockId: blockId,
+      trashedAt: { not: null },
+    },
+    data: { trashedAt: null },
+  });
+  return result.count;
+}
+
+export async function permanentlyDeleteAssets(
+  clientId: string,
+  blockId: string,
+  assetIds?: string[]
+): Promise<number> {
+  const cleanIds = assetIds
+    ? Array.from(new Set(assetIds.filter((id) => typeof id === "string" && id.trim())))
+    : null;
+  if (cleanIds && cleanIds.length === 0) return 0;
+
+  const targets = await prisma.contentAsset.findMany({
+    where: {
+      clientId,
+      contentBlockId: blockId,
+      trashedAt: { not: null },
+      ...(cleanIds ? { id: { in: cleanIds } } : {}),
+    },
+    select: { id: true, storagePath: true },
+  });
+  if (targets.length === 0) return 0;
+
+  await prisma.contentAsset.deleteMany({
+    where: { id: { in: targets.map((t) => t.id) }, clientId },
+  });
+  await Promise.all(
+    targets.map(async (item) => {
+      await deleteMediaFile(item.storagePath);
+      await deleteAssetThumbnails(item.id);
+    })
+  );
+  return targets.length;
+}
+
+export async function moveContentAssetsBatch(
+  clientId: string,
+  blockId: string,
+  assetIds: string[],
+  folderId: string | null
+): Promise<number> {
+  const cleanIds = Array.from(new Set(assetIds.filter((id) => typeof id === "string" && id.trim())));
+  if (cleanIds.length === 0) return 0;
+
+  if (folderId) {
+    const targetFolder = await prisma.contentFolder.findFirst({
+      where: {
+        id: folderId,
+        contentBlockId: blockId,
+        clientId,
+      },
+      select: { id: true },
+    });
+    if (!targetFolder) {
+      throw new Error("La subcarpeta destino no existe en este bloque");
+    }
+  }
+
+  const result = await prisma.contentAsset.updateMany({
+    where: {
+      id: { in: cleanIds },
+      clientId,
+      contentBlockId: blockId,
+      trashedAt: null,
+    },
+    data: { folderId },
+  });
+  return result.count;
+}
+
 export async function listShareAccesses(
   clientId: string
 ): Promise<ClientShareAccess[]> {
@@ -736,7 +874,7 @@ export async function resolveShareAccessByToken(token: string) {
           contentBlocks: {
             include: {
               folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
-              assets: { orderBy: { createdAt: "desc" } },
+              assets: { where: { trashedAt: null }, orderBy: { createdAt: "desc" } },
               _count: { select: { assets: true, deliverables: true } },
             },
             orderBy: [{ startDate: "asc" }, { createdAt: "asc" }],

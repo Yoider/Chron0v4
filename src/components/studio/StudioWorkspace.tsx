@@ -15,8 +15,14 @@ import {
 } from "@/lib/studio/compositionTypes";
 import { StudioPreviewPlayer } from "./StudioPreviewPlayer";
 import { StudioTimeline } from "./StudioTimeline";
-import { StudioAiCopilot } from "./StudioAiCopilot";
-import { StudioBrandboardDashboard } from "./StudioBrandboardDashboard";
+import {
+  StudioAiCopilot,
+  type MediaStatePayload,
+} from "./StudioAiCopilot";
+import {
+  StudioBrandboardDashboard,
+  StudioExportModal,
+} from "./StudioBrandboardDashboard";
 import { StudioMediaSidebar } from "./StudioMediaSidebar";
 
 const LAYOUT_STORAGE_KEY = "chron0v4_studio_layout_v1";
@@ -50,6 +56,7 @@ interface StudioLoadPayload {
   composition: StudioComposition;
   brandboard: StudioBrandboardDto;
   exportedAssets: ContentAsset[];
+  trashedAssets: ContentAsset[];
   ffmpegAvailable: boolean;
 }
 
@@ -74,10 +81,10 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [undoStack, setUndoStack] = useState<StudioComposition[]>([]);
   const [redoStack, setRedoStack] = useState<StudioComposition[]>([]);
 
-  const [activeScreen, setActiveScreen] = useState<"editor" | "brandboard">(
-    "editor"
+  const [viewMode, setViewMode] = useState<"preview" | "code" | "branding">(
+    "preview"
   );
-  const [viewMode, setViewMode] = useState<"preview" | "code">("preview");
+  const [exportModalOpen, setExportModalOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<"media" | "tools">("media");
   const [mobilePanel, setMobilePanel] = useState<"editor" | "media" | "ai">(
     "editor"
@@ -92,7 +99,6 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
   const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
   const [highlightedClipIds, setHighlightedClipIds] = useState<string[]>([]);
   const [syncState, setSyncState] = useState<"synced" | "saving">("synced");
-  const [exportToast, setExportToast] = useState<string | null>(null);
 
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastFrameRef = useRef<number | null>(null);
@@ -284,11 +290,103 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     }
   }, [composition, selectedClipId, currentTime, commitComposition]);
 
+  const handleTransformClip = useCallback(
+    (
+      clipId: string,
+      patch: {
+        xPercent?: number;
+        yPercent?: number;
+        scale?: number;
+        rotationDeg?: number;
+        opacity?: number;
+      }
+    ) => {
+      if (!composition) return;
+      const res = applyStudioOperation(composition, {
+        type: "transform_clip",
+        clipId,
+        ...patch,
+      });
+      commitComposition(res.composition);
+    },
+    [composition, commitComposition]
+  );
+
+  const handleUpdateTextContent = useCallback(
+    (clipId: string, textContent: string) => {
+      if (!composition) return;
+      const next = JSON.parse(JSON.stringify(composition)) as StudioComposition;
+      for (const tr of next.tracks) {
+        const clip = tr.clips.find((c) => c.id === clipId);
+        if (clip) {
+          clip.textContent = textContent;
+          clip.label = textContent.trim().slice(0, 28) || "Subtítulo";
+          break;
+        }
+      }
+      commitComposition(next);
+    },
+    [composition, commitComposition]
+  );
+
+  const handleDuplicateClip = useCallback(
+    (clipId: string) => {
+      if (!composition) return;
+      const res = applyStudioOperation(composition, {
+        type: "duplicate_clip",
+        clipId,
+      });
+      if (res.affectedClipIds.length > 0) {
+        commitComposition(res.composition, res.affectedClipIds);
+        setLeftTab("tools");
+      }
+    },
+    [composition, commitComposition]
+  );
+
+  const handleDeleteClip = useCallback(
+    (clipId: string) => {
+      if (!composition) return;
+      const res = applyStudioOperation(composition, {
+        type: "remove_clip",
+        clipId,
+      });
+      if (selectedClipId === clipId) {
+        setSelectedClipId(null);
+      }
+      commitComposition(res.composition);
+    },
+    [composition, selectedClipId, commitComposition]
+  );
+
+  const handleAddScriptBlock = useCallback(() => {
+    if (!composition) return;
+    const res = applyStudioOperation(composition, {
+      type: "add_script_block",
+      label: "Escena · Nuevo bloque",
+      scriptRole: "showcase",
+      scriptNotes: "Describe el texto o locución de esta escena.",
+      visualDirection: "Plano detalle con movimiento suave",
+      startSec: currentTime,
+      durationSec: 3,
+    });
+    commitComposition(res.composition, res.affectedClipIds);
+    setLeftTab("tools");
+  }, [composition, currentTime, commitComposition]);
+
   // Keyboard shortcuts
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      const tag = (e.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
 
       if (e.code === "Space") {
         e.preventDefault();
@@ -297,6 +395,17 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
         e.preventDefault();
         if (e.shiftKey) handleRedo();
         else handleUndo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d") {
+        if (selectedClipId) {
+          e.preventDefault();
+          handleDuplicateClip(selectedClipId);
+        }
+      } else if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        selectedClipId
+      ) {
+        e.preventDefault();
+        handleDeleteClip(selectedClipId);
       } else if (e.key.toLowerCase() === "s" && !e.ctrlKey && !e.metaKey) {
         e.preventDefault();
         handleSplitAtPlayhead();
@@ -304,7 +413,14 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleUndo, handleRedo, handleSplitAtPlayhead]);
+  }, [
+    selectedClipId,
+    handleUndo,
+    handleRedo,
+    handleSplitAtPlayhead,
+    handleDuplicateClip,
+    handleDeleteClip,
+  ]);
 
   const selectedClip: StudioClip | null = useMemo(() => {
     if (!composition || !selectedClipId) return null;
@@ -346,6 +462,100 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       commitComposition(res.composition, res.affectedClipIds);
     },
     [composition, commitComposition]
+  );
+
+  const applyMediaState = useCallback((nextState: MediaStatePayload) => {
+    setData((prev) =>
+      prev
+        ? {
+            ...prev,
+            trashedAssets: nextState.trashedAssets,
+            block: {
+              ...prev.block,
+              folders: nextState.folders,
+              assets: nextState.assets,
+            },
+          }
+        : prev
+    );
+  }, []);
+
+  const callMediaApi = useCallback(
+    async (payload: Record<string, unknown>) => {
+      const res = await fetch(`/api/studio/${blockId}/media${studioQuery}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        data?: MediaStatePayload;
+      };
+      if (!res.ok || !json.success || !json.data) {
+        throw new Error(json.error || "No se pudo actualizar los archivos");
+      }
+      applyMediaState(json.data);
+    },
+    [blockId, studioQuery, applyMediaState]
+  );
+
+  const handleCreateFolder = useCallback(
+    async (name: string, parentId: string | null) => {
+      await callMediaApi({ action: "create_folder", name, parentId });
+    },
+    [callMediaApi]
+  );
+
+  const handleRenameFolder = useCallback(
+    async (folderId: string, name: string) => {
+      await callMediaApi({ action: "rename_folder", folderId, name });
+    },
+    [callMediaApi]
+  );
+
+  const handleDeleteFolder = useCallback(
+    async (folderId: string) => {
+      await callMediaApi({ action: "delete_folder", folderId });
+    },
+    [callMediaApi]
+  );
+
+  const handleMoveAssets = useCallback(
+    async (assetIds: string[], folderId: string | null) => {
+      await callMediaApi({ action: "move_assets", assetIds, folderId });
+    },
+    [callMediaApi]
+  );
+
+  const handleTrashAssets = useCallback(
+    async (assetIds: string[]) => {
+      await callMediaApi({ action: "trash_assets", assetIds });
+    },
+    [callMediaApi]
+  );
+
+  const handleRestoreAssets = useCallback(
+    async (assetIds: string[]) => {
+      await callMediaApi({ action: "restore_assets", assetIds });
+    },
+    [callMediaApi]
+  );
+
+  const handleEmptyTrash = useCallback(
+    async (assetIds?: string[]) => {
+      await callMediaApi({ action: "empty_trash", assetIds });
+    },
+    [callMediaApi]
+  );
+
+  const handleBrandboardUpdated = useCallback(
+    (nextBrandboard: StudioBrandboardDto) => {
+      setData((prev) =>
+        prev ? { ...prev, brandboard: nextBrandboard } : prev
+      );
+    },
+    []
   );
 
   const persistLayout = useCallback((next: typeof DEFAULT_LAYOUT) => {
@@ -546,67 +756,61 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           </div>
         </div>
 
-        {/* Center View Switchers */}
-        <nav className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto max-w-full">
-          {activeScreen === "editor" && (
-            <div className="flex items-center bg-[#211e27] p-1 rounded-[6px] border border-[#4a454d] gap-1 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  setMobilePanel("editor");
-                  setViewMode("preview");
-                }}
-                className={`px-2.5 sm:px-3 py-1 rounded-[4px] stitch-headline-sm uppercase cursor-pointer ${
-                  viewMode === "preview"
-                    ? "bg-[#1b082d] text-[#d7bdec] font-bold"
-                    : "text-[#ccc4ce] hover:text-[#e7e0ec]"
-                }`}
-              >
-                Preview
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMobilePanel("editor");
-                  setViewMode("code");
-                }}
-                className={`px-2.5 sm:px-3 py-1 rounded-[4px] stitch-headline-sm uppercase flex items-center gap-1 cursor-pointer ${
-                  viewMode === "code"
-                    ? "bg-[#1b082d] text-[#d7bdec] font-bold"
-                    : "text-[#ccc4ce] hover:text-[#e7e0ec]"
-                }`}
-              >
-                <span className="material-symbols-outlined text-[15px]">
-                  code
-                </span>
-                <span>Código</span>
-              </button>
-            </div>
-          )}
-
-          <button
-            type="button"
-            onClick={() =>
-              setActiveScreen((s) => (s === "editor" ? "brandboard" : "editor"))
-            }
-            className={`px-2.5 sm:px-3 py-1.5 rounded-[6px] border stitch-headline-sm uppercase whitespace-nowrap cursor-pointer transition-colors shrink-0 ${
-              activeScreen === "brandboard"
-                ? "bg-[#1b082d] border-[#d7bdec] text-[#d7bdec]"
-                : "bg-[#211e27] border-[#4a454d] text-[#ccc4ce] hover:bg-[#2c2832] hover:text-[#e7e0ec]"
-            }`}
-          >
-            <span className="sm:hidden">
-              {activeScreen === "brandboard" ? "Editor" : "Brandboard"}
-            </span>
-            <span className="hidden sm:inline">
-              Personalización / Brandboard
-            </span>
-          </button>
+        {/* Center 3-Tab Switcher: Preview | Código | Branding */}
+        <nav className="flex items-center gap-1.5 overflow-x-auto max-w-full">
+          <div className="flex items-center bg-[#211e27] p-0.5 rounded-[5px] border border-[#4a454d] gap-0.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePanel("editor");
+                setViewMode("preview");
+              }}
+              className={`px-2.5 py-1 rounded-[4px] stitch-headline-sm uppercase cursor-pointer ${
+                viewMode === "preview"
+                  ? "bg-[#1b082d] text-[#d7bdec] font-bold"
+                  : "text-[#ccc4ce] hover:text-[#e7e0ec]"
+              }`}
+            >
+              Preview
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePanel("editor");
+                setViewMode("code");
+              }}
+              className={`px-2.5 py-1 rounded-[4px] stitch-headline-sm uppercase flex items-center gap-1 cursor-pointer ${
+                viewMode === "code"
+                  ? "bg-[#1b082d] text-[#d7bdec] font-bold"
+                  : "text-[#ccc4ce] hover:text-[#e7e0ec]"
+              }`}
+            >
+              <span className="material-symbols-outlined text-[14px]">code</span>
+              <span>Código</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMobilePanel("editor");
+                setViewMode("branding");
+              }}
+              className={`px-2.5 py-1 rounded-[4px] stitch-headline-sm uppercase flex items-center gap-1 cursor-pointer ${
+                viewMode === "branding"
+                  ? "bg-[#1b082d] text-[#d7bdec] font-bold"
+                  : "text-[#ccc4ce] hover:text-[#e7e0ec]"
+              }`}
+            >
+              <span className="material-symbols-outlined text-[14px]">
+                palette
+              </span>
+              <span>Branding</span>
+            </button>
+          </div>
         </nav>
 
         {/* Right Status + Export CTA */}
-        <div className="flex items-center gap-2 sm:gap-2.5 ml-auto lg:ml-0">
-          <div className="hidden sm:flex items-center gap-1.5 px-3 py-1 rounded-[6px] bg-[#211e27] border border-[#4a454d]">
+        <div className="flex items-center gap-2 ml-auto lg:ml-0">
+          <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-[5px] bg-[#211e27] border border-[#4a454d]">
             <span
               className={`w-2 h-2 rounded-full ${
                 syncState === "saving"
@@ -614,22 +818,15 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                   : "bg-[#d7bdec]"
               }`}
             />
-            <span className="stitch-data-mono text-[11px] text-[#e7e0ec]">
+            <span className="stitch-data-mono text-[#e7e0ec]">
               {syncState === "saving" ? "Guardando..." : "Sincronizado"}
             </span>
           </div>
 
           <button
             type="button"
-            onClick={() => {
-              setActiveScreen("brandboard");
-              setExportToast(
-                data.ffmpegAvailable
-                  ? null
-                  : "Configura o lanza el render MP4 desde aquí."
-              );
-            }}
-            className="px-3 sm:px-4 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
+            onClick={() => setExportModalOpen(true)}
+            className="px-3 py-1 rounded-[5px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all whitespace-nowrap cursor-pointer"
           >
             Exportar MP4
           </button>
@@ -637,183 +834,162 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
       </header>
 
       {/* Mobile / Tablet Panel Switcher (all editor views reachable on small screens) */}
-      {activeScreen === "editor" && (
-        <div className="flex lg:hidden items-center justify-between gap-2 px-3 py-1.5 bg-[#15121a] border-b border-[#4a454d] shrink-0 overflow-x-auto">
-          <div className="flex items-center gap-1.5">
-            {(
-              [
-                { id: "editor", label: "Editor", icon: "movie" },
-                {
-                  id: "media",
-                  label: `Medios (${data.block.assets.length})`,
-                  icon: "perm_media",
-                },
-                { id: "ai", label: "Copiloto IA", icon: "auto_awesome" },
-              ] as const
-            ).map((tab) => {
-              const active = mobilePanel === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  onClick={() => setMobilePanel(tab.id)}
-                  className={`px-2.5 py-1.5 rounded-[6px] stitch-label-micro uppercase inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
-                    active
-                      ? "bg-[#1b082d] border border-[#d7bdec]/60 text-[#d7bdec]"
-                      : "bg-[#211e27] border border-[#4a454d] text-[#ccc4ce]"
-                  }`}
-                >
-                  <span className="material-symbols-outlined text-[15px]">
-                    {tab.icon}
-                  </span>
-                  <span>{tab.label}</span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="flex items-center gap-1 shrink-0">
-            {(["9:16", "16:9", "1:1"] as StudioAspectRatio[]).map((ratio) => {
-              const active = composition.meta.aspectRatio === ratio;
-              return (
-                <button
-                  key={ratio}
-                  type="button"
-                  onClick={() => {
-                    const res = applyStudioOperation(composition, {
-                      type: "set_aspect_ratio",
-                      aspectRatio: ratio,
-                    });
-                    commitComposition(res.composition);
-                  }}
-                  className={`px-2 py-1 rounded-[4px] stitch-data-mono text-[10px] cursor-pointer ${
-                    active
-                      ? "bg-[#1b082d] text-[#d7bdec] border border-[#4a454d]"
-                      : "bg-[#211e27] text-[#ccc4ce] border border-[#4a454d]"
-                  }`}
-                >
-                  {ratio}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {exportToast && (
-        <div className="px-4 py-1.5 bg-[#1b082d] border-b border-[#4a454d] stitch-body-sm text-[#d7bdec] flex items-center justify-between">
-          <span>{exportToast}</span>
-          <button
-            type="button"
-            onClick={() => setExportToast(null)}
-            className="stitch-label-micro cursor-pointer"
-          >
-            OK
-          </button>
-        </div>
-      )}
-
-      {activeScreen === "brandboard" ? (
-        <StudioBrandboardDashboard
-          clientName={data.client.name}
-          blockId={blockId}
-          projectId={data.project.id}
-          shareToken={shareToken}
-          composition={composition}
-          brandboard={data.brandboard}
-          assets={data.block.assets}
-          exportedAssets={data.exportedAssets}
-          ffmpegAvailable={data.ffmpegAvailable}
-          onBackToEditor={() => setActiveScreen("editor")}
-          onSaveBrandboard={async (nextBoard) => {
-            const res = await fetch(`/api/studio/${blockId}${studioQuery}`, {
-              method: "PATCH",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ brandboard: nextBoard }),
-            });
-            const json = await res.json();
-            if (!res.ok || !json.success) {
-              throw new Error(json.error || "No se pudo guardar el Brandboard");
-            }
-            setData((prev) => (prev ? { ...prev, brandboard: nextBoard } : prev));
-          }}
-          onApplyBrandboardToProject={(nextBoard) => {
-            const res = applyStudioOperation(composition, {
-              type: "apply_brandboard_style",
-              brandStyle: {
-                primaryColor: nextBoard.primaryColor,
-                accentColor: nextBoard.accentColor,
-                tertiaryColor: nextBoard.tertiaryColor,
-                fontFamily: nextBoard.fontFamily,
-                defaultFilter: nextBoard.defaultFilter as StudioFilterPreset,
+      <div className="flex lg:hidden items-center justify-between gap-2 px-3 py-1.5 bg-[#15121a] border-b border-[#4a454d] shrink-0 overflow-x-auto">
+        <div className="flex items-center gap-1.5">
+          {(
+            [
+              { id: "editor", label: "Editor", icon: "movie" },
+              {
+                id: "media",
+                label: `Medios (${data.block.assets.length})`,
+                icon: "perm_media",
               },
-            });
-            commitComposition(res.composition, res.affectedClipIds);
-          }}
-          onExportCompleted={(newAsset) => {
-            setData((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    exportedAssets: [newAsset, ...prev.exportedAssets],
-                    block: {
-                      ...prev.block,
-                      assets: [newAsset, ...prev.block.assets],
-                    },
-                  }
-                : prev
+              { id: "ai", label: "Copiloto IA", icon: "auto_awesome" },
+            ] as const
+          ).map((tab) => {
+            const active = mobilePanel === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setMobilePanel(tab.id)}
+                className={`px-2.5 py-1 rounded-[5px] stitch-label-micro uppercase inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-colors ${
+                  active
+                    ? "bg-[#1b082d] border border-[#d7bdec]/60 text-[#d7bdec]"
+                    : "bg-[#211e27] border border-[#4a454d] text-[#ccc4ce]"
+                }`}
+              >
+                <span className="material-symbols-outlined text-[14px]">
+                  {tab.icon}
+                </span>
+                <span>{tab.label}</span>
+              </button>
             );
-          }}
+          })}
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          {(["9:16", "16:9", "1:1"] as StudioAspectRatio[]).map((ratio) => {
+            const active = composition.meta.aspectRatio === ratio;
+            return (
+              <button
+                key={ratio}
+                type="button"
+                onClick={() => {
+                  const res = applyStudioOperation(composition, {
+                    type: "set_aspect_ratio",
+                    aspectRatio: ratio,
+                  });
+                  commitComposition(res.composition);
+                }}
+                className={`px-2 py-0.5 rounded-[4px] stitch-data-mono cursor-pointer ${
+                  active
+                    ? "bg-[#1b082d] text-[#d7bdec] border border-[#4a454d]"
+                    : "bg-[#211e27] text-[#ccc4ce] border border-[#4a454d]"
+                }`}
+              >
+                {ratio}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
+        {/* Left Sidebar: VS Code IDE Tree + Clip Inspector */}
+        <StudioMediaSidebar
+          assets={data.block.assets}
+          trashedAssets={data.trashedAssets ?? []}
+          folders={data.block.folders ?? []}
+          leftTab={leftTab}
+          selectedClip={selectedClip}
+          shareToken={shareToken}
+          mobileVisible={mobilePanel === "media"}
+          onSelectTab={setLeftTab}
+          onAddAssetToTrack={handleAddAssetToTrack}
+          onUpdateSelectedClip={handleUpdateSelectedClip}
+          onCreateFolder={handleCreateFolder}
+          onRenameFolder={handleRenameFolder}
+          onDeleteFolder={handleDeleteFolder}
+          onMoveAssets={handleMoveAssets}
+          onTrashAssets={handleTrashAssets}
+          onRestoreAssets={handleRestoreAssets}
+          onEmptyTrash={handleEmptyTrash}
         />
-      ) : (
-        <main className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-          {/* Left Sidebar: Memoized Media Library + Clip Inspector */}
-          <StudioMediaSidebar
-            assets={data.block.assets}
-            leftTab={leftTab}
-            selectedClip={selectedClip}
-            shareToken={shareToken}
-            mobileVisible={mobilePanel === "media"}
-            onSelectTab={setLeftTab}
-            onAddAssetToTrack={handleAddAssetToTrack}
-            onUpdateSelectedClip={handleUpdateSelectedClip}
-          />
 
-          {/* Interactive Left Resize Handle (Desktop) */}
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Redimensionar panel de medios"
-            title="Arrastra para ajustar ancho · Doble clic para restablecer"
-            onPointerDown={(e) => startResize("left", e)}
-            onDoubleClick={() => resetLayoutDimension("left")}
-            className={`hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x border-[#4a454d]/60 transition-colors group ${
+        {/* Interactive Left Resize Handle (Desktop) */}
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Redimensionar panel de medios"
+          title="Arrastra para ajustar ancho · Doble clic para restablecer"
+          onPointerDown={(e) => startResize("left", e)}
+          onDoubleClick={() => resetLayoutDimension("left")}
+          className={`hidden lg:flex w-1.5 shrink-0 cursor-col-resize items-center justify-center border-x border-[#4a454d]/60 transition-colors group ${
+            draggingEdge === "left"
+              ? "bg-[#d7bdec]/45 border-[#d7bdec]"
+              : "bg-[#15121a] hover:bg-[#d7bdec]/30 hover:border-[#d7bdec]/70"
+          }`}
+        >
+          <span
+            className={`w-0.5 h-8 rounded-full transition-colors ${
               draggingEdge === "left"
-                ? "bg-[#d7bdec]/45 border-[#d7bdec]"
-                : "bg-[#15121a] hover:bg-[#d7bdec]/30 hover:border-[#d7bdec]/70"
+                ? "bg-[#d7bdec]"
+                : "bg-[#4a454d] group-hover:bg-[#d7bdec]"
             }`}
-          >
-            <span
-              className={`w-0.5 h-8 rounded-full transition-colors ${
-                draggingEdge === "left"
-                  ? "bg-[#d7bdec]"
-                  : "bg-[#4a454d] group-hover:bg-[#d7bdec]"
-              }`}
-            />
-          </div>
+          />
+        </div>
 
-          {/* Center Player / Code + Resizable Multi-Track Timeline */}
-          <div
-            className={`${
-              mobilePanel === "editor" ? "flex flex-1" : "hidden"
-            } lg:flex lg:flex-1 flex-col min-w-0 min-h-0 overflow-hidden`}
-          >
+        {/* Center Player / Code / Integrated Branding + Resizable Multi-Track Timeline */}
+        <div
+          className={`${
+            mobilePanel === "editor" ? "flex flex-1" : "hidden"
+          } lg:flex lg:flex-1 flex-col min-w-0 min-h-0 overflow-hidden`}
+        >
+          {viewMode === "branding" ? (
+            <StudioBrandboardDashboard
+              key={JSON.stringify(data.brandboard)}
+              clientName={data.client.name}
+              brandboard={data.brandboard}
+              assets={data.block.assets}
+              onSaveBrandboard={async (nextBoard) => {
+                const res = await fetch(`/api/studio/${blockId}${studioQuery}`, {
+                  method: "PATCH",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ brandboard: nextBoard }),
+                });
+                const json = await res.json();
+                if (!res.ok || !json.success) {
+                  throw new Error(
+                    json.error || "No se pudo guardar el Brandboard"
+                  );
+                }
+                setData((prev) =>
+                  prev ? { ...prev, brandboard: nextBoard } : prev
+                );
+              }}
+              onApplyBrandboardToProject={(nextBoard) => {
+                const res = applyStudioOperation(composition, {
+                  type: "apply_brandboard_style",
+                  brandStyle: {
+                    primaryColor: nextBoard.primaryColor,
+                    accentColor: nextBoard.accentColor,
+                    tertiaryColor: nextBoard.tertiaryColor,
+                    fontFamily: nextBoard.fontFamily,
+                    defaultFilter: nextBoard.defaultFilter as StudioFilterPreset,
+                  },
+                });
+                commitComposition(res.composition, res.affectedClipIds);
+              }}
+            />
+          ) : (
             <StudioPreviewPlayer
               composition={composition}
               currentTime={currentTime}
               isPlaying={isPlaying}
               totalDuration={totalDuration}
               viewMode={viewMode}
+              selectedClipId={selectedClipId}
               watermarkAssetId={data.brandboard.watermarkAssetId}
               shareToken={shareToken}
               onTogglePlay={() => setIsPlaying((p) => !p)}
@@ -821,10 +997,19 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 setIsPlaying(false);
                 setCurrentTime(sec);
               }}
+              onSelectClip={(id) => {
+                setSelectedClipId(id);
+                if (id) setLeftTab("tools");
+              }}
+              onTransformClip={handleTransformClip}
+              onUpdateTextContent={handleUpdateTextContent}
+              onDuplicateClip={handleDuplicateClip}
+              onDeleteClip={handleDeleteClip}
               onApplyCodeComposition={(nextComp) =>
                 commitComposition(nextComp)
               }
             />
+          )}
 
             {/* Interactive Horizontal Resize Handle (Timeline Height) */}
             <div
@@ -874,6 +1059,8 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 commitComposition(res.composition, res.affectedClipIds);
                 setLeftTab("tools");
               }}
+              onAddScriptBlock={handleAddScriptBlock}
+              onDuplicateClip={handleDuplicateClip}
               onToggleTrackMute={(trackId: StudioTrackId) => {
                 const next = JSON.parse(
                   JSON.stringify(composition)
@@ -890,14 +1077,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 });
                 commitComposition(res.composition);
               }}
-              onDeleteClip={(clipId) => {
-                const res = applyStudioOperation(composition, {
-                  type: "remove_clip",
-                  clipId,
-                });
-                setSelectedClipId(null);
-                commitComposition(res.composition);
-              }}
+              onDeleteClip={handleDeleteClip}
             />
           </div>
 
@@ -935,15 +1115,44 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               projectId={data.project.id}
               shareToken={shareToken}
               composition={composition}
+              folders={data.block.folders ?? []}
               canUndo={undoStack.length > 0}
               onUndo={handleUndo}
               onAiCompositionApplied={(nextComp, affectedClipIds) =>
                 commitComposition(nextComp, affectedClipIds)
               }
+              onBrandboardUpdated={handleBrandboardUpdated}
+              onMediaLibraryUpdated={applyMediaState}
+              onTrashAssets={handleTrashAssets}
+              onMoveAssets={handleMoveAssets}
             />
           </div>
         </main>
-      )}
+
+      <StudioExportModal
+        open={exportModalOpen}
+        blockId={blockId}
+        projectId={data.project.id}
+        shareToken={shareToken}
+        composition={composition}
+        exportedAssets={data.exportedAssets}
+        ffmpegAvailable={data.ffmpegAvailable}
+        onClose={() => setExportModalOpen(false)}
+        onExportCompleted={(newAsset) => {
+          setData((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  exportedAssets: [newAsset, ...prev.exportedAssets],
+                  block: {
+                    ...prev.block,
+                    assets: [newAsset, ...prev.block.assets],
+                  },
+                }
+              : prev
+          );
+        }}
+      />
     </div>
   );
 };

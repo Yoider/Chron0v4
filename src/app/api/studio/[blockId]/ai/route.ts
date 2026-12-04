@@ -10,17 +10,64 @@ import {
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { resolveStudioAccess } from "@/lib/studio/studioAccess";
-import { serializeBlock } from "@/lib/clients/contentService";
+import {
+  createContentFolder,
+  moveContentAssetsBatch,
+  serializeAsset,
+  serializeBlock,
+  updateContentFolder,
+} from "@/lib/clients/contentService";
+import {
+  analyzeDuplicateBursts,
+  type CullingProposal,
+} from "@/lib/studio/burstCulling";
 import {
   applyStudioOperation,
+  normalizeStudioComposition,
   studioCompositionSchema,
   type CaptionPreset,
   type StudioAspectRatio,
+  type StudioBrandboardDto,
   type StudioComposition,
   type StudioFilterPreset,
+  type StudioScriptRole,
   type StudioTrackId,
   type StudioTransition,
 } from "@/lib/studio/compositionTypes";
+import {
+  researchViralTrendsWithGemini,
+  serializeReferenceVideoRecord,
+  type ViralTrendBrief,
+} from "@/lib/studio/referenceVideoAnalyzer";
+
+export interface GrillSceneProposal {
+  sceneIndex: number;
+  totalScenes: number;
+  role: StudioScriptRole;
+  title: string;
+  durationSec: number;
+  proposedScript: string;
+  proposedVisual: string;
+  suggestedAssetIds: string[];
+  options: string[];
+  question: string;
+  referenceTag?: string;
+  trendSource?: string;
+}
+
+const VALID_SCRIPT_ROLES = new Set<StudioScriptRole>([
+  "hook",
+  "problem",
+  "showcase",
+  "proof",
+  "cta",
+  "transition",
+]);
+
+function sanitizeScriptRole(raw: unknown): StudioScriptRole {
+  const val = String(raw ?? "").toLowerCase().trim() as StudioScriptRole;
+  return VALID_SCRIPT_ROLES.has(val) ? val : "showcase";
+}
 
 interface RouteContext {
   params: Promise<{ blockId: string }>;
@@ -199,6 +246,290 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
       required: ["clipId"],
     },
   },
+  {
+    name: "analyze_duplicate_bursts",
+    description:
+      "Escanea las fotos activas (o de una subcarpeta) agrupando ráfagas repetidas/similares y eligiendo las 3 mejores de cada grupo repetido. Devuelve una propuesta interactiva sin borrar archivos ni crear subcarpetas.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        folderId: {
+          type: Type.STRING,
+          description: "ID opcional de subcarpeta a escanear; omitir para escanear toda la carpeta.",
+        },
+      },
+    },
+  },
+  {
+    name: "create_media_folder",
+    description:
+      "Crea una subcarpeta nueva dentro del explorador de medios (en raíz o dentro de parentId).",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        name: { type: Type.STRING, description: "Nombre de la subcarpeta" },
+        parentId: {
+          type: Type.STRING,
+          description: "ID opcional de la carpeta padre",
+        },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "rename_media_folder",
+    description: "Renombra una subcarpeta existente por su folderId.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        folderId: { type: Type.STRING },
+        name: { type: Type.STRING },
+      },
+      required: ["folderId", "name"],
+    },
+  },
+  {
+    name: "move_media_assets",
+    description:
+      "Mueve uno o varios archivos (assetIds) a una subcarpeta existente (targetFolderId) o a la raíz del bloque si se omite targetFolderId.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        assetIds: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: "Lista de IDs de archivos a mover",
+        },
+        targetFolderId: {
+          type: Type.STRING,
+          description: "ID de subcarpeta destino o cadena vacía / omitido para mover a raíz",
+        },
+      },
+      required: ["assetIds"],
+    },
+  },
+  {
+    name: "propose_trash_assets",
+    description:
+      "Propone enviar archivos específicos a la Papelera de 7 días mostrando confirmación previa obligatoria con el número exacto de archivos. NUNCA mueve ni borra archivos directamente.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        assetIds: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: "IDs exactos de archivos a proponer para la Papelera",
+        },
+        reason: {
+          type: Type.STRING,
+          description: "Breve explicación de por qué enviarlos a Papelera",
+        },
+      },
+      required: ["assetIds"],
+    },
+  },
+  {
+    name: "update_brandboard",
+    description:
+      "Actualiza la identidad y branding del cliente (colores hexadecimales, tipografía, estilo de subtítulos, filtro por defecto, pacing, watermark y prompt de marca) guardándolo en base de datos y aplicándolo al timeline en vivo.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        primaryColor: { type: Type.STRING, description: "Hex #RRGGBB primario" },
+        accentColor: { type: Type.STRING, description: "Hex #RRGGBB acento/lila" },
+        tertiaryColor: { type: Type.STRING, description: "Hex #RRGGBB terciario" },
+        fontFamily: {
+          type: Type.STRING,
+          description: "Silkscreen | Inter | JetBrains Mono",
+        },
+        captionPreset: {
+          type: Type.STRING,
+          description: "dark-fantasy-lilac | parchment | obsidian-clean",
+        },
+        defaultFilter: {
+          type: Type.STRING,
+          description: "none | dark-fantasy | cinematic-warm | nocturno | bw",
+        },
+        pacingPreset: {
+          type: Type.STRING,
+          description: "reels-fast | storytelling | calm-editorial",
+        },
+        watermarkAssetId: {
+          type: Type.STRING,
+          description: "assetId de logo para marca de agua (o cadena vacía para quitar)",
+        },
+        stylePrompt: {
+          type: Type.STRING,
+          description: "Guía de estilo para futuros montajes",
+        },
+        applyToTimeline: {
+          type: Type.BOOLEAN,
+          description: "Si es true (por defecto), aplica también el estilo al timeline actual",
+        },
+      },
+    },
+  },
+  {
+    name: "research_viral_trends",
+    description:
+      "Busca con Google Search tendencias reales, hooks, ritmo de cortes y comportamiento actual del algoritmo (Reels/TikTok/Shorts) para el concepto o negocio del cliente.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        concept: {
+          type: Type.STRING,
+          description: "Concepto o campaña (ej. bar colombiano en Sevilla, coctelería nocturna...)",
+        },
+        platform: {
+          type: Type.STRING,
+          description: "Instagram Reels | TikTok | YouTube Shorts",
+        },
+        cityOrNiche: {
+          type: Type.STRING,
+          description: "Ciudad, audiencia o nicho local",
+        },
+      },
+      required: ["concept"],
+    },
+  },
+  {
+    name: "add_script_block",
+    description:
+      "Añade un bloque de guión narrativo en la 5ª pista S1 Guión (IA) del timeline.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        label: { type: Type.STRING, description: "Título corto de la escena" },
+        scriptRole: {
+          type: Type.STRING,
+          description: "hook | problem | showcase | proof | cta | transition",
+        },
+        scriptNotes: {
+          type: Type.STRING,
+          description: "Guión de locución o texto en pantalla para esta escena",
+        },
+        visualDirection: {
+          type: Type.STRING,
+          description: "Indicaciones visuales (zoom, recorte, ritmo, plano)",
+        },
+        referenceTag: {
+          type: Type.STRING,
+          description: "Rasgo de vídeo de referencia aplicado",
+        },
+        trendSource: {
+          type: Type.STRING,
+          description: "Formato o tendencia viral que respalda este bloque",
+        },
+        startSec: { type: Type.NUMBER },
+        durationSec: { type: Type.NUMBER },
+      },
+      required: ["label", "scriptRole", "scriptNotes"],
+    },
+  },
+  {
+    name: "update_script_block",
+    description:
+      "Actualiza un bloque existente en la pista S1 Guión (IA) por su clipId.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        clipId: { type: Type.STRING },
+        label: { type: Type.STRING },
+        scriptRole: {
+          type: Type.STRING,
+          description: "hook | problem | showcase | proof | cta | transition",
+        },
+        scriptNotes: { type: Type.STRING },
+        visualDirection: { type: Type.STRING },
+        referenceTag: { type: Type.STRING },
+        trendSource: { type: Type.STRING },
+        startSec: { type: Type.NUMBER },
+        durationSec: { type: Type.NUMBER },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "propose_grill_scene",
+    description:
+      "Modo Director IA (/grill-me): presenta al usuario una sola escena/recorte por vez con opciones, guión editable y pregunta de aprobación antes de pasar a la siguiente escena.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        sceneIndex: { type: Type.NUMBER, description: "Número actual de escena (1, 2, 3...)" },
+        totalScenes: { type: Type.NUMBER, description: "Total estimado de escenas" },
+        role: {
+          type: Type.STRING,
+          description: "hook | problem | showcase | proof | cta | transition",
+        },
+        title: { type: Type.STRING, description: "Título corto de la escena" },
+        durationSec: { type: Type.NUMBER, description: "Duración sugerida en segundos" },
+        proposedScript: {
+          type: Type.STRING,
+          description: "Guión / copy sugerido para esta escena",
+        },
+        proposedVisual: {
+          type: Type.STRING,
+          description: "Planos, zoom, transición y ritmo sugerido",
+        },
+        suggestedAssetIds: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: "IDs reales de archivos sugeridos para esta escena",
+        },
+        options: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: "2-3 enfoques alternativos rápidos para que el usuario elija con 1 clic",
+        },
+        question: {
+          type: Type.STRING,
+          description: "Pregunta concreta de grill-me al usuario sobre esta escena",
+        },
+        referenceTag: { type: Type.STRING },
+        trendSource: { type: Type.STRING },
+      },
+      required: [
+        "sceneIndex",
+        "totalScenes",
+        "role",
+        "title",
+        "durationSec",
+        "proposedScript",
+        "proposedVisual",
+        "options",
+        "question",
+      ],
+    },
+  },
+  {
+    name: "transform_clip",
+    description:
+      "Ajusta posición X/Y (%), escala/zoom (0.15-3.5), rotación (°) u opacidad (0-1) de un clip en V1, O1 o T1.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        clipId: { type: Type.STRING },
+        xPercent: { type: Type.NUMBER },
+        yPercent: { type: Type.NUMBER },
+        scale: { type: Type.NUMBER },
+        rotationDeg: { type: Type.NUMBER },
+        opacity: { type: Type.NUMBER },
+      },
+      required: ["clipId"],
+    },
+  },
+  {
+    name: "duplicate_clip",
+    description: "Duplica un clip existente en el timeline justo después del original.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        clipId: { type: Type.STRING },
+      },
+      required: ["clipId"],
+    },
+  },
 ];
 
 export async function POST(req: NextRequest, context: RouteContext) {
@@ -210,8 +541,11 @@ export async function POST(req: NextRequest, context: RouteContext) {
       where: { id: blockId },
       include: {
         client: { select: { id: true, name: true, businessType: true } },
-        folders: true,
-        assets: { orderBy: { createdAt: "desc" } },
+        folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
+        assets: {
+          where: { trashedAt: null },
+          orderBy: { createdAt: "desc" },
+        },
       },
     });
     if (!block) {
@@ -221,7 +555,7 @@ export async function POST(req: NextRequest, context: RouteContext) {
       );
     }
 
-    await resolveStudioAccess(req, block.clientId, "WRITE");
+    const access = await resolveStudioAccess(req, block.clientId, "WRITE");
 
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (!apiKey) {
@@ -239,30 +573,89 @@ export async function POST(req: NextRequest, context: RouteContext) {
       where: { clientId: block.clientId },
     });
 
-    let workingComp: StudioComposition = body.composition;
+    let workingComp: StudioComposition = normalizeStudioComposition(body.composition);
     const assetById = new Map(serializedBlock.assets.map((a) => [a.id, a]));
     const executedOps: Array<{ id: string; label: string; clipIds: string[] }> = [];
+    let mediaMutated = false;
+    let updatedBrandboardDto: StudioBrandboardDto | null = null;
+    let cullingProposal: CullingProposal | null = null;
+    let trashProposal: { assetIds: string[]; reason: string } | null = null;
+    let trendBrief: ViralTrendBrief | null = null;
+    let grillProposal: GrillSceneProposal | null = null;
 
-    const systemInstruction = `Eres **Chron_0V4 Studio Copilot**, un editor de vídeo experto que trabaja directamente sobre la composición declarativa JSON del proyecto "${workingComp.meta.title}" para el cliente "${block.client.name}".
+    const activeReferences = (
+      await prisma.clientReferenceVideo.findMany({
+        where: { clientId: block.clientId, isActive: true },
+        orderBy: { createdAt: "desc" },
+        take: 6,
+      })
+    ).map(serializeReferenceVideoRecord);
+
+    const referencesSummary =
+      activeReferences.length > 0
+        ? activeReferences
+            .map((ref) => {
+              const selectedTraits = ref.analysis.traits
+                .filter((t) => t.selected)
+                .map((t) => `[${t.category}] ${t.label}: ${t.detail}`)
+                .join(" | ");
+              return `* Referencia "${ref.title}" (${ref.fileName}): ${ref.analysis.summary} Ritmo: ${ref.analysis.pacingSummary}. Rasgos ACTIVOS seleccionados por el usuario -> ${
+                selectedTraits || "(Ningún rasgo seleccionado)"
+              }`;
+            })
+            .join("\n")
+        : "(Sin vídeos de referencia activos en el cerebro todavía)";
+
+    const foldersSummary =
+      block.folders.length > 0
+        ? block.folders
+            .map(
+              (f) =>
+                `* [${f.id}] ${f.name}${f.parentId ? ` (padre: ${f.parentId})` : " (en raíz)"}`
+            )
+            .join("\n")
+        : "(Sin subcarpetas; todo está en raíz)";
+
+    const systemInstruction = `Eres **Chron_0V4 Studio Copilot**, director de edición, gestor de archivos/carpetas, investigador de tendencias y especialista en Branding dentro del Studio para el proyecto "${workingComp.meta.title}" del cliente "${block.client.name}"${
+      block.client.businessType ? ` (sector: ${block.client.businessType})` : ""
+    }.
 Reglas estrictas:
 - Habla siempre en español, claro y directo.
-- Cuando el usuario pida un cambio (recortar, dividir, añadir textos/subtítulos, aplicar filtros, montar un Reel, cambiar formato, aplicar Brandboard), EJECUTA directamente las herramientas disponibles sin pedir permiso innecesario.
-- Usa ÚNICAMENTE \`assetId\` reales de la carpeta listada abajo y \`clipId\` reales presentes en la composición actual.
+- Para timeline (recortar, dividir, añadir textos, aplicar filtros, transformar/zoom, duplicar, montar Reel, formato): EJECUTA directamente las herramientas del timeline.
+- Para organizar carpetas y archivos (crear subcarpetas, renombrar subcarpetas, mover archivos): EJECUTA directamente \`create_media_folder\`, \`rename_media_folder\` o \`move_media_assets\`.
+- Para limpiar fotos repetidas / ráfagas / elegir Top 3 ("limpiar", "top 3", "repetidas"): ejecuta \`analyze_duplicate_bursts\`. Conserva las 3 mejores de cada ráfaga repetida sin crear subcarpetas salvo que el usuario lo pida expresamente, y nunca borres archivos por tu cuenta.
+- Para eliminar o enviar a Papelera: NUNCA borres directamente; llama siempre a \`propose_trash_assets\` indicando los IDs exactos y confirmando al usuario cuántas fotos son (la papelera guarda los archivos 7 días).
+- Para Branding / Personalización (colores, tipografía, filtro, pacing, marca de agua): ejecuta \`update_brandboard\` directamente.
+
+MODO DIRECTOR IA (/grill-me) + CEREBRO DE REFERENCIAS + TENDENCIAS:
+1. Cuando el usuario pida crear un vídeo viral, analizar tendencias o iniciar un grill-me por escenas:
+   - Primero ejecuta \`research_viral_trends\` para investigar el algoritmo y formatos ganadores reales de ese concepto/nicho.
+   - Respeta EXCLUSIVAMENTE los rasgos marcados como ACTIVOS en el Cerebro de Vídeos de Referencia de abajo (recortes, tipografía, zooms, hook, color, audio).
+   - Avanza **escena por escena (1 recorte por turno)** llamando a \`propose_grill_scene\` para que el usuario elija opción, modifique el guión/descripción o apruebe antes de pasar a la siguiente escena. No generes todas las escenas de golpe sin validar cada bloque.
+2. Cuando el usuario apruebe o edite una escena del grill-me:
+   - Llama INMEDIATAMENTE a \`add_script_block\` para guardar ese bloque confirmado en la pista **S1 Guión (IA)** y, si el usuario ya aprobó el plano/archivo, añade también su clip visual en \`V1\` y subtítulo en \`T1\` (aplicando zoom/encuadre con \`transform_clip\` si los rasgos activos lo indican).
+   - Luego, si aún faltan escenas según \`totalScenes\` y no era la última, llama a \`propose_grill_scene\` con la siguiente escena (sceneIndex + 1). Si ya es la última escena o el usuario pide terminar y montar el vídeo completo, sincroniza toda la pista \`V1\` + \`O1\` + \`T1\` según los bloques de \`S1\` confirmados.
+
+- Cerebro de Vídeos de Referencia activos:
+${referencesSummary}
+- Usa ÚNICAMENTE \`assetId\`, \`folderId\` y \`clipId\` reales listados abajo.
 - Composición actual:
 ${JSON.stringify(workingComp)}
-- Archivos disponibles en esta carpeta:
+- Subcarpetas existentes:
+${foldersSummary}
+- Archivos activos en el bloque:
 ${serializedBlock.assets
   .map(
     (a) =>
-      `* [${a.id}] ${a.fileName} (${a.mediaKind}, ${Math.round(
+      `* [${a.id}] ${a.fileName} (${a.mediaKind}, carpeta=${a.folderId ?? "raíz"}, ${Math.round(
         a.sizeBytes / 1024
       )} KB${a.caption ? `, nota: ${a.caption}` : ""})`
   )
   .join("\n")}
-- Brandboard del cliente: ${
+- Brandboard actual del cliente: ${
       brandboard
-        ? `filtro=${brandboard.defaultFilter}, pacing=${brandboard.pacingPreset}, estilo=${brandboard.stylePrompt ?? ""}`
-        : "Estándar Dark-Fantasy"
+        ? `primary=${brandboard.primaryColor}, accent=${brandboard.accentColor}, tertiary=${brandboard.tertiaryColor}, font=${brandboard.fontFamily}, filtro=${brandboard.defaultFilter}, pacing=${brandboard.pacingPreset}, estilo=${brandboard.stylePrompt ?? ""}`
+        : "primary=#1b082d, accent=#d7bdec, tertiary=#d1c5b6, font=Silkscreen, filtro=dark-fantasy, pacing=reels-fast"
     }`;
 
     const contents: Content[] = (body.history ?? []).map((h) => ({
@@ -297,7 +690,7 @@ ${serializedBlock.assets
       throw lastErr ?? new Error("No se pudo conectar con Gemini.");
     };
 
-    for (let round = 0; round < 4; round++) {
+    for (let round = 0; round < 6; round++) {
       const response = await callModelWithFallback(contents);
       const calls = response.functionCalls ?? [];
       const textPart = response.text?.trim();
@@ -511,6 +904,404 @@ ${serializedBlock.assets
             })
           );
           resultMsg = res.appliedLabels.join("; ") || "Clip eliminado";
+        } else if (name === "analyze_duplicate_bursts") {
+          const folderFilter =
+            typeof args.folderId === "string" && args.folderId.trim()
+              ? args.folderId.trim()
+              : null;
+          cullingProposal = await analyzeDuplicateBursts({
+            assets: block.assets.map((a) => ({
+              id: a.id,
+              fileName: a.fileName,
+              storagePath: a.storagePath,
+              mediaKind: a.mediaKind,
+              folderId: a.folderId,
+            })),
+            folderId: folderFilter,
+            maxKeepPerGroup: 3,
+            apiKey,
+          });
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_cull`,
+            label: `Escaneadas ${cullingProposal.totalScanned} fotos · ${cullingProposal.repeatedGroupsCount} ráfagas`,
+            clipIds: [],
+          });
+          resultMsg = JSON.stringify({
+            totalScanned: cullingProposal.totalScanned,
+            repeatedGroupsCount: cullingProposal.repeatedGroupsCount,
+            totalKeep: cullingProposal.totalKeep,
+            totalDiscard: cullingProposal.totalDiscard,
+            groups: cullingProposal.groups.map((g) => ({
+              label: g.label,
+              keepCount: g.keepIds.length,
+              discardCount: g.discardIds.length,
+              reason: g.reason,
+            })),
+          });
+        } else if (name === "create_media_folder") {
+          const folderName = String(args.name ?? "").trim();
+          const parentId =
+            typeof args.parentId === "string" && args.parentId.trim()
+              ? args.parentId.trim()
+              : null;
+          if (!folderName) {
+            resultMsg = "Nombre de carpeta vacío";
+          } else {
+            const created = await createContentFolder({
+              clientId: block.clientId,
+              blockId: block.id,
+              rawInput: { name: folderName, parentId },
+              actorName: access.actorName,
+            });
+            mediaMutated = true;
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_mkdir`,
+              label: `Subcarpeta "${created.name}" creada`,
+              clipIds: [],
+            });
+            resultMsg = `Subcarpeta creada con id="${created.id}" y nombre="${created.name}"`;
+          }
+        } else if (name === "rename_media_folder") {
+          const folderId = String(args.folderId ?? "").trim();
+          const folderName = String(args.name ?? "").trim();
+          if (!folderId || !folderName) {
+            resultMsg = "Faltan folderId o name";
+          } else {
+            const updated = await updateContentFolder({
+              clientId: block.clientId,
+              blockId: block.id,
+              rawInput: { id: folderId, name: folderName },
+            });
+            mediaMutated = true;
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_ren`,
+              label: `Carpeta renombrada a "${updated.name}"`,
+              clipIds: [],
+            });
+            resultMsg = `Carpeta renombrada a "${updated.name}"`;
+          }
+        } else if (name === "move_media_assets") {
+          const rawIds = Array.isArray(args.assetIds)
+            ? args.assetIds.map((id) => String(id))
+            : [];
+          const targetFolderId =
+            typeof args.targetFolderId === "string" &&
+            args.targetFolderId.trim()
+              ? args.targetFolderId.trim()
+              : null;
+          const movedCount = await moveContentAssetsBatch(
+            block.clientId,
+            block.id,
+            rawIds,
+            targetFolderId
+          );
+          mediaMutated = movedCount > 0 || mediaMutated;
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_mv`,
+            label: `${movedCount} archivo(s) movido(s)`,
+            clipIds: [],
+          });
+          resultMsg = `${movedCount} archivo(s) movido(s) correctamente`;
+        } else if (name === "propose_trash_assets") {
+          const requestedIds = Array.isArray(args.assetIds)
+            ? args.assetIds.map((id) => String(id))
+            : [];
+          const validIds = Array.from(
+            new Set(requestedIds.filter((id) => assetById.has(id)))
+          );
+          if (validIds.length === 0) {
+            resultMsg = "Ninguno de los assetIds propuestos está activo en la carpeta.";
+          } else {
+            trashProposal = {
+              assetIds: validIds,
+              reason:
+                typeof args.reason === "string" && args.reason.trim()
+                  ? args.reason.trim()
+                  : "Limpieza solicitada por el usuario",
+            };
+            resultMsg = `Propuesta creada para confirmar el envío de ${validIds.length} archivo(s) a la Papelera (7 días). No borres nada todavía; espera confirmación del botón.`;
+          }
+        } else if (name === "update_brandboard") {
+          const bInput = {
+            primaryColor:
+              typeof args.primaryColor === "string" ? args.primaryColor : undefined,
+            accentColor:
+              typeof args.accentColor === "string" ? args.accentColor : undefined,
+            tertiaryColor:
+              typeof args.tertiaryColor === "string" ? args.tertiaryColor : undefined,
+            fontFamily:
+              typeof args.fontFamily === "string" ? args.fontFamily : undefined,
+            captionPreset:
+              typeof args.captionPreset === "string"
+                ? (args.captionPreset as CaptionPreset)
+                : undefined,
+            defaultFilter:
+              typeof args.defaultFilter === "string" ? args.defaultFilter : undefined,
+            pacingPreset:
+              typeof args.pacingPreset === "string" ? args.pacingPreset : undefined,
+            watermarkAssetId:
+              typeof args.watermarkAssetId === "string"
+                ? args.watermarkAssetId.trim() || null
+                : undefined,
+            stylePrompt:
+              typeof args.stylePrompt === "string" ? args.stylePrompt : undefined,
+          };
+
+          const upserted = await prisma.clientBrandboard.upsert({
+            where: { clientId: block.clientId },
+            create: {
+              clientId: block.clientId,
+              primaryColor: bInput.primaryColor ?? "#1b082d",
+              accentColor: bInput.accentColor ?? "#d7bdec",
+              tertiaryColor: bInput.tertiaryColor ?? "#d1c5b6",
+              fontFamily: bInput.fontFamily ?? "Silkscreen",
+              captionStyleJson: JSON.stringify({
+                preset: bInput.captionPreset ?? "dark-fantasy-lilac",
+              }),
+              defaultFilter: bInput.defaultFilter ?? "dark-fantasy",
+              pacingPreset: bInput.pacingPreset ?? "reels-fast",
+              watermarkAssetId: bInput.watermarkAssetId ?? null,
+              stylePrompt: bInput.stylePrompt ?? null,
+            },
+            update: {
+              ...(bInput.primaryColor !== undefined
+                ? { primaryColor: bInput.primaryColor }
+                : {}),
+              ...(bInput.accentColor !== undefined
+                ? { accentColor: bInput.accentColor }
+                : {}),
+              ...(bInput.tertiaryColor !== undefined
+                ? { tertiaryColor: bInput.tertiaryColor }
+                : {}),
+              ...(bInput.fontFamily !== undefined
+                ? { fontFamily: bInput.fontFamily }
+                : {}),
+              ...(bInput.captionPreset !== undefined
+                ? {
+                    captionStyleJson: JSON.stringify({
+                      preset: bInput.captionPreset,
+                    }),
+                  }
+                : {}),
+              ...(bInput.defaultFilter !== undefined
+                ? { defaultFilter: bInput.defaultFilter }
+                : {}),
+              ...(bInput.pacingPreset !== undefined
+                ? { pacingPreset: bInput.pacingPreset }
+                : {}),
+              ...(bInput.watermarkAssetId !== undefined
+                ? { watermarkAssetId: bInput.watermarkAssetId }
+                : {}),
+              ...(bInput.stylePrompt !== undefined
+                ? { stylePrompt: bInput.stylePrompt }
+                : {}),
+            },
+          });
+
+          updatedBrandboardDto = {
+            id: upserted.id,
+            clientId: upserted.clientId,
+            primaryColor: upserted.primaryColor,
+            accentColor: upserted.accentColor,
+            tertiaryColor: upserted.tertiaryColor,
+            fontFamily: upserted.fontFamily,
+            captionStyleJson: upserted.captionStyleJson,
+            defaultFilter: upserted.defaultFilter,
+            pacingPreset: upserted.pacingPreset,
+            watermarkAssetId: upserted.watermarkAssetId,
+            stylePrompt: upserted.stylePrompt,
+          };
+
+          if (args.applyToTimeline !== false) {
+            const styled = applyStudioOperation(workingComp, {
+              type: "apply_brandboard_style",
+              brandStyle: {
+                primaryColor: upserted.primaryColor,
+                accentColor: upserted.accentColor,
+                tertiaryColor: upserted.tertiaryColor,
+                fontFamily: upserted.fontFamily,
+                defaultFilter: upserted.defaultFilter as StudioFilterPreset,
+                ...(bInput.captionPreset
+                  ? { captionPreset: bInput.captionPreset }
+                  : {}),
+              },
+            });
+            workingComp = styled.composition;
+          }
+
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_brand`,
+            label: "Branding de marca actualizado",
+            clipIds: [],
+          });
+          resultMsg = "Branding del cliente actualizado y aplicado en vivo.";
+        } else if (name === "research_viral_trends") {
+          const concept =
+            typeof args.concept === "string" && args.concept.trim()
+              ? args.concept.trim()
+              : block.client.businessType || block.client.name;
+          trendBrief = await researchViralTrendsWithGemini({
+            concept,
+            platform:
+              typeof args.platform === "string" ? args.platform : undefined,
+            cityOrNiche:
+              typeof args.cityOrNiche === "string"
+                ? args.cityOrNiche
+                : undefined,
+            apiKey,
+          });
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_trends`,
+            label: `Tendencias analizadas (${trendBrief.concept})`,
+            clipIds: [],
+          });
+          resultMsg = `Investigación completada: ${JSON.stringify(trendBrief)}`;
+        } else if (name === "add_script_block") {
+          const res = applyStudioOperation(workingComp, {
+            type: "add_script_block",
+            label: String(args.label ?? "Escena S1").slice(0, 140),
+            scriptRole: sanitizeScriptRole(args.scriptRole),
+            scriptNotes: String(args.scriptNotes ?? ""),
+            visualDirection:
+              typeof args.visualDirection === "string"
+                ? args.visualDirection
+                : undefined,
+            referenceTag:
+              typeof args.referenceTag === "string"
+                ? args.referenceTag
+                : undefined,
+            trendSource:
+              typeof args.trendSource === "string" ? args.trendSource : undefined,
+            startSec:
+              typeof args.startSec === "number" ? args.startSec : undefined,
+            durationSec:
+              typeof args.durationSec === "number" ? args.durationSec : undefined,
+          });
+          workingComp = res.composition;
+          res.appliedLabels.forEach((label, idx) =>
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_${idx}`,
+              label,
+              clipIds: res.affectedClipIds,
+            })
+          );
+          resultMsg = res.appliedLabels.join("; ") || "Bloque añadido en S1";
+        } else if (name === "update_script_block") {
+          const res = applyStudioOperation(workingComp, {
+            type: "update_script_block",
+            clipId: String(args.clipId ?? ""),
+            label: typeof args.label === "string" ? args.label : undefined,
+            scriptRole:
+              typeof args.scriptRole === "string"
+                ? sanitizeScriptRole(args.scriptRole)
+                : undefined,
+            scriptNotes:
+              typeof args.scriptNotes === "string"
+                ? args.scriptNotes
+                : undefined,
+            visualDirection:
+              typeof args.visualDirection === "string"
+                ? args.visualDirection
+                : undefined,
+            referenceTag:
+              typeof args.referenceTag === "string"
+                ? args.referenceTag
+                : undefined,
+            trendSource:
+              typeof args.trendSource === "string" ? args.trendSource : undefined,
+            startSec:
+              typeof args.startSec === "number" ? args.startSec : undefined,
+            durationSec:
+              typeof args.durationSec === "number" ? args.durationSec : undefined,
+          });
+          workingComp = res.composition;
+          res.appliedLabels.forEach((label, idx) =>
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_${idx}`,
+              label,
+              clipIds: res.affectedClipIds,
+            })
+          );
+          resultMsg = res.appliedLabels.join("; ") || "Bloque S1 actualizado";
+        } else if (name === "propose_grill_scene") {
+          const rawSuggested = Array.isArray(args.suggestedAssetIds)
+            ? args.suggestedAssetIds.map(String)
+            : [];
+          const validSuggested = rawSuggested.filter((id) => assetById.has(id));
+          const rawOptions = Array.isArray(args.options)
+            ? args.options.map(String).filter(Boolean).slice(0, 4)
+            : [];
+
+          grillProposal = {
+            sceneIndex: Math.max(1, Number(args.sceneIndex ?? 1)),
+            totalScenes: Math.max(1, Number(args.totalScenes ?? 4)),
+            role: sanitizeScriptRole(args.role),
+            title: String(args.title ?? "Escena propuesta").slice(0, 120),
+            durationSec: Math.max(
+              0.8,
+              Math.min(30, Number(args.durationSec ?? 2.5))
+            ),
+            proposedScript: String(args.proposedScript ?? ""),
+            proposedVisual: String(args.proposedVisual ?? ""),
+            suggestedAssetIds: validSuggested,
+            options: rawOptions,
+            question: String(
+              args.question ?? "¿Apruebas esta escena o quieres ajustar el texto/ritmo?"
+            ),
+            referenceTag:
+              typeof args.referenceTag === "string"
+                ? args.referenceTag
+                : undefined,
+            trendSource:
+              typeof args.trendSource === "string"
+                ? args.trendSource
+                : undefined,
+          };
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_grill`,
+            label: `Escena ${grillProposal.sceneIndex}/${grillProposal.totalScenes} lista para validar`,
+            clipIds: [],
+          });
+          resultMsg =
+            "Tarjeta interactiva de grill-me mostrada al usuario. NO llames más herramientas en este turno; responde brevemente invitando al usuario a elegir una opción, editar el guión si quiere y pulsar Aprobar escena -> S1.";
+        } else if (name === "transform_clip") {
+          const res = applyStudioOperation(workingComp, {
+            type: "transform_clip",
+            clipId: String(args.clipId ?? ""),
+            xPercent:
+              typeof args.xPercent === "number" ? args.xPercent : undefined,
+            yPercent:
+              typeof args.yPercent === "number" ? args.yPercent : undefined,
+            scale: typeof args.scale === "number" ? args.scale : undefined,
+            rotationDeg:
+              typeof args.rotationDeg === "number"
+                ? args.rotationDeg
+                : undefined,
+            opacity: typeof args.opacity === "number" ? args.opacity : undefined,
+          });
+          workingComp = res.composition;
+          res.appliedLabels.forEach((label, idx) =>
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_${idx}`,
+              label,
+              clipIds: res.affectedClipIds,
+            })
+          );
+          resultMsg = res.appliedLabels.join("; ") || "Transformación aplicada";
+        } else if (name === "duplicate_clip") {
+          const res = applyStudioOperation(workingComp, {
+            type: "duplicate_clip",
+            clipId: String(args.clipId ?? ""),
+          });
+          workingComp = res.composition;
+          res.appliedLabels.forEach((label, idx) =>
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_${idx}`,
+              label,
+              clipIds: res.affectedClipIds,
+            })
+          );
+          resultMsg = res.appliedLabels.join("; ") || "Clip duplicado";
         }
 
         responseParts.push(
@@ -523,6 +1314,8 @@ ${serializedBlock.assets
 
       contents.push({ role: "user", parts: responseParts });
     }
+
+    workingComp = normalizeStudioComposition(workingComp);
 
     if (!finalText) {
       finalText =
@@ -550,12 +1343,43 @@ ${serializedBlock.assets
       });
     }
 
+    let mediaState: {
+      folders: NonNullable<ReturnType<typeof serializeBlock>["folders"]>;
+      assets: ReturnType<typeof serializeBlock>["assets"];
+      trashedAssets: ReturnType<typeof serializeBlock>["assets"];
+    } | undefined;
+    if (mediaMutated) {
+      const latestBlock = await prisma.contentBlock.findUnique({
+        where: { id: block.id },
+        include: {
+          folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
+          assets: { orderBy: { createdAt: "desc" } },
+        },
+      });
+      if (latestBlock) {
+        const ser = serializeBlock(latestBlock);
+        mediaState = {
+          folders: ser.folders ?? [],
+          assets: ser.assets,
+          trashedAssets: latestBlock.assets
+            .filter((a) => Boolean(a.trashedAt))
+            .map(serializeAsset),
+        };
+      }
+    }
+
     return NextResponse.json({
       success: true,
       data: {
         reply: finalText,
         composition: workingComp,
         operations: executedOps,
+        cullingProposal,
+        trashProposal,
+        trendBrief,
+        grillProposal,
+        brandboard: updatedBrandboardDto,
+        mediaState,
       },
     });
   } catch (error) {

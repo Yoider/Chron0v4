@@ -4,11 +4,27 @@ import type { ContentAsset } from "@/types";
 export const studioAspectRatioSchema = z.enum(["9:16", "16:9", "1:1"]);
 export type StudioAspectRatio = z.infer<typeof studioAspectRatioSchema>;
 
-export const studioTrackIdSchema = z.enum(["V1", "O1", "T1", "A1"]);
+export const studioTrackIdSchema = z.enum(["V1", "O1", "T1", "A1", "S1"]);
 export type StudioTrackId = z.infer<typeof studioTrackIdSchema>;
 
-export const studioClipKindSchema = z.enum(["video", "image", "text", "audio"]);
+export const studioClipKindSchema = z.enum([
+  "video",
+  "image",
+  "text",
+  "audio",
+  "script",
+]);
 export type StudioClipKind = z.infer<typeof studioClipKindSchema>;
+
+export const scriptRoleSchema = z.enum([
+  "hook",
+  "problem",
+  "showcase",
+  "proof",
+  "cta",
+  "transition",
+]);
+export type StudioScriptRole = z.infer<typeof scriptRoleSchema>;
 
 export const studioFilterSchema = z.enum([
   "none",
@@ -50,7 +66,16 @@ export const studioClipSchema = z.object({
   fontSize: z.number().min(14).max(120).optional(),
   textColor: z.string().optional(),
   textBg: z.string().optional(),
-  yPercent: z.number().min(5).max(95).optional(),
+  xPercent: z.number().min(-50).max(150).optional(),
+  yPercent: z.number().min(-50).max(150).optional(),
+  scale: z.number().min(0.15).max(3.5).optional(),
+  rotationDeg: z.number().min(-180).max(180).optional(),
+  opacity: z.number().min(0).max(1).optional(),
+  scriptRole: scriptRoleSchema.optional(),
+  scriptNotes: z.string().max(1200).optional(),
+  visualDirection: z.string().max(600).optional(),
+  referenceTag: z.string().max(160).optional(),
+  trendSource: z.string().max(240).optional(),
 });
 
 export type StudioClip = z.infer<typeof studioClipSchema>;
@@ -89,7 +114,7 @@ export const studioCompositionSchema = z.object({
     background: z.string().default("#07050c"),
   }),
   brandStyle: studioBrandStyleSchema,
-  tracks: z.array(studioTrackSchema).length(4),
+  tracks: z.array(studioTrackSchema).min(4).max(5),
 });
 
 export type StudioComposition = z.infer<typeof studioCompositionSchema>;
@@ -216,6 +241,21 @@ export function createDefaultComposition(
       { id: "O1", name: "O1 Capas/Fotos", muted: false, locked: false, clips: [] },
       { id: "T1", name: "T1 Subtítulos", muted: false, locked: false, clips: [] },
       { id: "A1", name: "A1 Audio", muted: false, locked: false, clips: [] },
+      { id: "S1", name: "S1 Guión (IA)", muted: false, locked: false, clips: [] },
+    ],
+  };
+}
+
+export function normalizeStudioComposition(
+  input: StudioComposition
+): StudioComposition {
+  const hasS1 = input.tracks.some((tr) => tr.id === "S1");
+  if (hasS1) return input;
+  return {
+    ...input,
+    tracks: [
+      ...input.tracks,
+      { id: "S1", name: "S1 Guión (IA)", muted: false, locked: false, clips: [] },
     ],
   };
 }
@@ -326,6 +366,42 @@ export type StudioOperation =
       clipId: string;
     }
   | {
+      type: "transform_clip";
+      clipId: string;
+      xPercent?: number;
+      yPercent?: number;
+      scale?: number;
+      rotationDeg?: number;
+      opacity?: number;
+    }
+  | {
+      type: "duplicate_clip";
+      clipId: string;
+    }
+  | {
+      type: "add_script_block";
+      label: string;
+      scriptRole?: StudioScriptRole;
+      scriptNotes: string;
+      visualDirection?: string;
+      referenceTag?: string;
+      trendSource?: string;
+      startSec?: number;
+      durationSec?: number;
+    }
+  | {
+      type: "update_script_block";
+      clipId: string;
+      label?: string;
+      scriptRole?: StudioScriptRole;
+      scriptNotes?: string;
+      visualDirection?: string;
+      referenceTag?: string;
+      trendSource?: string;
+      startSec?: number;
+      durationSec?: number;
+    }
+  | {
       type: "auto_montage";
       targetDurationSec?: number;
       assets: ContentAsset[];
@@ -355,7 +431,7 @@ export function applyStudioOperation(
   inputComp: StudioComposition,
   op: StudioOperation
 ): StudioOperationResult {
-  const comp = cloneComposition(inputComp);
+  const comp = normalizeStudioComposition(cloneComposition(inputComp));
   const appliedLabels: string[] = [];
   const affectedClipIds: string[] = [];
 
@@ -561,6 +637,108 @@ export function applyStudioOperation(
           appliedLabels.push(`Eliminado clip ${op.clipId}`);
           break;
         }
+      }
+      break;
+    }
+
+    case "transform_clip": {
+      for (const tr of comp.tracks) {
+        const clip = tr.clips.find((c) => c.id === op.clipId);
+        if (clip) {
+          if (op.xPercent !== undefined) {
+            clip.xPercent = Math.min(150, Math.max(-50, Math.round(op.xPercent * 10) / 10));
+          }
+          if (op.yPercent !== undefined) {
+            clip.yPercent = Math.min(150, Math.max(-50, Math.round(op.yPercent * 10) / 10));
+          }
+          if (op.scale !== undefined) {
+            clip.scale = Math.min(3.5, Math.max(0.15, Math.round(op.scale * 100) / 100));
+          }
+          if (op.rotationDeg !== undefined) {
+            clip.rotationDeg = Math.min(180, Math.max(-180, Math.round(op.rotationDeg)));
+          }
+          if (op.opacity !== undefined) {
+            clip.opacity = Math.min(1, Math.max(0, Math.round(op.opacity * 100) / 100));
+          }
+          affectedClipIds.push(clip.id);
+          appliedLabels.push(`Transformado "${clip.label}"`);
+          break;
+        }
+      }
+      break;
+    }
+
+    case "duplicate_clip": {
+      for (const tr of comp.tracks) {
+        const orig = tr.clips.find((c) => c.id === op.clipId);
+        if (orig) {
+          const clone: StudioClip = {
+            ...orig,
+            id: makeClipId(tr.id.toLowerCase()),
+            startSec: roundSec(orig.startSec + orig.durationSec),
+          };
+          tr.clips.push(clone);
+          affectedClipIds.push(clone.id);
+          appliedLabels.push(`Duplicado "${orig.label}"`);
+          break;
+        }
+      }
+      break;
+    }
+
+    case "add_script_block": {
+      let sTrack = comp.tracks.find((tr) => tr.id === "S1");
+      if (!sTrack) {
+        sTrack = { id: "S1", name: "S1 Guión (IA)", muted: false, locked: false, clips: [] };
+        comp.tracks.push(sTrack);
+      }
+      const start =
+        op.startSec !== undefined ? roundSec(op.startSec) : findTrackEnd("S1");
+      const clip: StudioClip = {
+        id: makeClipId("sc"),
+        trackId: "S1",
+        kind: "script",
+        label: op.label.slice(0, 60) || "Escena",
+        assetId: null,
+        startSec: start,
+        durationSec: roundSec(Math.max(0.5, op.durationSec ?? 3)),
+        trimStartSec: 0,
+        speed: 1,
+        volume: 1,
+        filter: "none",
+        brightness: 1,
+        contrast: 1,
+        saturation: 1,
+        transitionIn: "none",
+        transitionOut: "none",
+        scriptRole: op.scriptRole ?? "showcase",
+        scriptNotes: op.scriptNotes,
+        visualDirection: op.visualDirection,
+        referenceTag: op.referenceTag,
+        trendSource: op.trendSource,
+      };
+      sTrack.clips.push(clip);
+      affectedClipIds.push(clip.id);
+      appliedLabels.push(`Guión S1 añadido: "${clip.label}"`);
+      break;
+    }
+
+    case "update_script_block": {
+      const sTrack = comp.tracks.find((tr) => tr.id === "S1");
+      const clip = sTrack?.clips.find((c) => c.id === op.clipId);
+      if (clip) {
+        if (op.label !== undefined) clip.label = op.label.slice(0, 60) || clip.label;
+        if (op.scriptRole !== undefined) clip.scriptRole = op.scriptRole;
+        if (op.scriptNotes !== undefined) clip.scriptNotes = op.scriptNotes;
+        if (op.visualDirection !== undefined) clip.visualDirection = op.visualDirection;
+        if (op.referenceTag !== undefined) clip.referenceTag = op.referenceTag;
+        if (op.trendSource !== undefined) clip.trendSource = op.trendSource;
+        if (op.startSec !== undefined) clip.startSec = roundSec(op.startSec);
+        if (op.durationSec !== undefined) {
+          clip.durationSec = roundSec(Math.max(0.3, op.durationSec));
+        }
+        affectedClipIds.push(clip.id);
+        appliedLabels.push(`Actualizado bloque S1 "${clip.label}"`);
       }
       break;
     }

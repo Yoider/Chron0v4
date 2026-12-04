@@ -541,6 +541,7 @@ model Client {
   contentAssets   ContentAsset[]
   videoProjects   VideoProject[]
   brandboard      ClientBrandboard?
+  referenceVideos ClientReferenceVideo[]
   shareAccesses   ClientShareAccess[]
   // Registered user access (multi-user sharing between team members)
   userAccesses    ClientUserAccess[]
@@ -647,9 +648,11 @@ model ContentAsset {
   storagePath    String
   uploadedBy     String         @default("Yoider")
   caption        String?
+  trashedAt      DateTime?
   createdAt      DateTime       @default(now())
 
   @@index([contentBlockId, createdAt])
+  @@index([contentBlockId, trashedAt])
   @@index([clientId])
   @@index([folderId])
 }
@@ -688,6 +691,29 @@ model ClientBrandboard {
   stylePrompt      String?  @db.Text
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
+}
+
+model ClientReferenceVideo {
+  id                 String   @id @default(uuid())
+  clientId           String
+  client             Client   @relation(fields: [clientId], references: [id], onDelete: Cascade)
+  contentBlockId     String?
+  title              String
+  fileName           String
+  mimeType           String
+  sizeBytes          Int      @default(0)
+  storagePath        String?
+  sourceUrl          String?
+  userNotes          String?  @db.Text
+  analysisJson       String   @db.Text @default("{}")
+  selectedTraitsJson String   @db.Text @default("[]")
+  isActive           Boolean  @default(true)
+  uploadedBy         String   @default("Yoider")
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  @@index([clientId, isActive])
+  @@index([contentBlockId])
 }
 
 model ClientShareAccess {

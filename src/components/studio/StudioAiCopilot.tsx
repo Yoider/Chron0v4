@@ -1,7 +1,18 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import type { StudioComposition } from "@/lib/studio/compositionTypes";
+import React, { useEffect, useRef, useState } from "react";
+import type { ContentAsset, ContentFolder } from "@/types";
+import type {
+  StudioBrandboardDto,
+  StudioComposition,
+} from "@/lib/studio/compositionTypes";
+import type { CullingProposal } from "@/lib/studio/burstCulling";
+import type {
+  ClientReferenceVideoDto,
+  ReferenceTraitCategory,
+  ViralTrendBrief,
+} from "@/lib/studio/referenceVideoAnalyzer";
+import type { GrillSceneProposal } from "@/app/api/studio/[blockId]/ai/route";
 
 export interface CopilotOperationBadge {
   id: string;
@@ -9,11 +20,259 @@ export interface CopilotOperationBadge {
   clipIds: string[];
 }
 
+export interface TrashProposal {
+  assetIds: string[];
+  reason: string;
+}
+
+export interface MediaStatePayload {
+  folders: ContentFolder[];
+  assets: ContentAsset[];
+  trashedAssets: ContentAsset[];
+}
+
 export interface StudioChatMessage {
   id: string;
   role: "user" | "assistant";
   text: string;
   operations?: CopilotOperationBadge[];
+  cullingProposal?: CullingProposal | null;
+  trashProposal?: TrashProposal | null;
+  trendBrief?: ViralTrendBrief | null;
+  grillProposal?: GrillSceneProposal | null;
+  resolvedActionLabel?: string;
+}
+
+const TRAIT_CAT_LABEL: Record<ReferenceTraitCategory, string> = {
+  cuts: "Cortes",
+  typography: "Tipografía",
+  zoom: "Zoom",
+  hook: "Hook",
+  color: "Color",
+  audio: "Audio",
+  pacing: "Ritmo",
+};
+
+function TrendBriefCard({ brief }: { brief: ViralTrendBrief }) {
+  return (
+    <div className="rounded-[6px] bg-[#100d15] border border-[#38bdf8]/40 p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="stitch-label-micro uppercase text-[#7dd3fc] flex items-center gap-1">
+          <span className="material-symbols-outlined text-[13px]">trending_up</span>
+          Tendencias · {brief.platform}
+        </span>
+        <span className="stitch-data-mono text-[#d1c5b6] truncate max-w-[160px]">
+          {brief.concept}
+        </span>
+      </div>
+
+      {brief.algorithmInsights.length > 0 && (
+        <div className="space-y-1">
+          <span className="stitch-label-micro uppercase text-[#9c8bb8]">
+            Claves del algoritmo
+          </span>
+          <ul className="space-y-0.5 pl-3 list-disc">
+            {brief.algorithmInsights.slice(0, 4).map((ins, i) => (
+              <li key={i} className="stitch-body-sm text-[#e7e0ec] leading-snug">
+                {ins}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {brief.viralFormats.length > 0 && (
+        <div className="space-y-1.5">
+          <span className="stitch-label-micro uppercase text-[#9c8bb8]">
+            Formatos ganadores
+          </span>
+          {brief.viralFormats.slice(0, 3).map((fmt, i) => (
+            <div
+              key={i}
+              className="p-1.5 rounded-[5px] bg-[#1d1a23] border border-[#4a454d]/80 space-y-0.5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="stitch-data-mono text-[#d7bdec] font-semibold truncate">
+                  {fmt.name}
+                </span>
+                <span className="stitch-label-micro text-[#7dd3fc] shrink-0">
+                  {fmt.avgCutSec}
+                </span>
+              </div>
+              <p className="stitch-body-sm text-[#ccc4ce] leading-snug">
+                <strong className="text-[#e7e0ec]">Hook:</strong> {fmt.hookFormula}
+              </p>
+              <p className="stitch-label-micro text-[#9c8bb8] leading-snug">
+                {fmt.whyItWorks}
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {brief.sources.length > 0 && (
+        <div className="pt-1 border-t border-[#4a454d]/50 flex flex-wrap gap-1.5">
+          {brief.sources.map((src, idx) => (
+            <a
+              key={idx}
+              href={src.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="px-1.5 py-0.5 rounded bg-[#142029] border border-[#38bdf8]/35 text-[#7dd3fc] hover:text-white stitch-label-micro truncate max-w-[180px]"
+              title={src.url}
+            >
+              ↗ {src.title}
+            </a>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function GrillSceneCard({
+  proposal,
+  thumbUrl,
+  loading,
+  resolvedLabel,
+  onApprove,
+}: {
+  proposal: GrillSceneProposal;
+  thumbUrl: (assetId: string) => string;
+  loading: boolean;
+  resolvedLabel?: string;
+  onApprove: (edited: {
+    script: string;
+    visual: string;
+    chosenOption?: string;
+  }) => void;
+}) {
+  const [scriptDraft, setScriptDraft] = useState(proposal.proposedScript);
+  const [visualDraft, setVisualDraft] = useState(proposal.proposedVisual);
+  const [chosenOption, setChosenOption] = useState<string | undefined>(undefined);
+
+  return (
+    <div className="rounded-[6px] bg-[#100d15] border border-[#38bdf8]/50 p-2.5 space-y-2">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <span className="px-1.5 py-0.5 rounded bg-[#142029] border border-[#38bdf8]/45 stitch-label-micro uppercase text-[#7dd3fc]">
+          Escena {proposal.sceneIndex}/{proposal.totalScenes} ·{" "}
+          {proposal.role.toUpperCase()} · {proposal.durationSec}s
+        </span>
+        {proposal.referenceTag && (
+          <span className="stitch-label-micro text-[#d7bdec] truncate max-w-[140px]">
+            Ref: {proposal.referenceTag}
+          </span>
+        )}
+      </div>
+
+      <p className="stitch-data-mono text-[#e7e0ec] font-semibold">
+        {proposal.title}
+      </p>
+      <p className="stitch-body-sm text-[#7dd3fc] leading-snug">
+        {proposal.question}
+      </p>
+
+      {proposal.options.length > 0 && !resolvedLabel && (
+        <div className="flex flex-wrap gap-1">
+          {proposal.options.map((opt) => {
+            const active = chosenOption === opt;
+            return (
+              <button
+                key={opt}
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  setChosenOption(opt);
+                  setVisualDraft((prev) =>
+                    prev.includes(opt) ? prev : `${opt} — ${prev}`.slice(0, 500)
+                  );
+                }}
+                className={`px-2 py-1 rounded-[4px] border stitch-label-micro text-left transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[#142029] border-[#38bdf8] text-[#7dd3fc]"
+                    : "bg-[#1d1a23] border-[#4a454d] text-[#ccc4ce] hover:border-[#38bdf8]/60"
+                }`}
+              >
+                {opt}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {proposal.suggestedAssetIds.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap">
+          <span className="stitch-label-micro text-[#9c8bb8]">Planos:</span>
+          {proposal.suggestedAssetIds.slice(0, 4).map((id) => (
+            <div
+              key={id}
+              className="w-8 h-8 rounded-[4px] overflow-hidden border border-[#4a454d]"
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={thumbUrl(id)}
+                alt="Plano sugerido"
+                className="w-full h-full object-cover"
+              />
+            </div>
+          ))}
+        </div>
+      )}
+
+      {resolvedLabel ? (
+        <p className="stitch-data-mono text-[#7dd3fc] bg-[#142029] px-2 py-1 rounded-[4px] border border-[#38bdf8]/40">
+          ✓ {resolvedLabel}
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          <label className="block">
+            <span className="stitch-label-micro uppercase text-[#9c8bb8]">
+              Guión / Copy (editable)
+            </span>
+            <textarea
+              rows={2}
+              value={scriptDraft}
+              onChange={(e) => setScriptDraft(e.target.value)}
+              className="w-full mt-0.5 bg-[#1d1a23] border border-[#4a454d] focus:border-[#38bdf8] rounded-[5px] p-1.5 stitch-body-sm text-[#e7e0ec] outline-none"
+            />
+          </label>
+          <label className="block">
+            <span className="stitch-label-micro uppercase text-[#9c8bb8]">
+              Dirección visual / Recorte (editable)
+            </span>
+            <textarea
+              rows={2}
+              value={visualDraft}
+              onChange={(e) => setVisualDraft(e.target.value)}
+              className="w-full mt-0.5 bg-[#1d1a23] border border-[#4a454d] focus:border-[#38bdf8] rounded-[5px] p-1.5 stitch-body-sm text-[#e7e0ec] outline-none"
+            />
+          </label>
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() =>
+              onApprove({
+                script: scriptDraft.trim() || proposal.proposedScript,
+                visual: visualDraft.trim() || proposal.proposedVisual,
+                chosenOption,
+              })
+            }
+            className="w-full py-1.5 px-2.5 rounded-[5px] bg-[#38bdf8] text-[#082032] font-semibold stitch-label-micro uppercase cursor-pointer hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-1.5"
+          >
+            <span className="material-symbols-outlined text-[14px]">
+              playlist_add_check
+            </span>
+            <span>
+              Aprobar escena → S1{" "}
+              {proposal.sceneIndex >= proposal.totalScenes
+                ? "y montar vídeo"
+                : `(siguiente ${proposal.sceneIndex + 1}/${proposal.totalScenes})`}
+            </span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
 }
 
 interface StudioAiCopilotProps {
@@ -21,19 +280,50 @@ interface StudioAiCopilotProps {
   projectId: string;
   shareToken?: string | null;
   composition: StudioComposition;
+  folders: ContentFolder[];
   canUndo: boolean;
   onUndo: () => void;
   onAiCompositionApplied: (
     nextComp: StudioComposition,
     affectedClipIds: string[]
   ) => void;
+  onBrandboardUpdated?: (nextBrandboard: StudioBrandboardDto) => void;
+  onMediaLibraryUpdated?: (nextState: MediaStatePayload) => void;
+  onTrashAssets: (assetIds: string[]) => Promise<void>;
+  onMoveAssets: (assetIds: string[], folderId: string | null) => Promise<void>;
 }
 
 const QUICK_PROMPTS = [
-  { label: "Montaje 15s", prompt: "Crea un montaje dinámico de 15 segundos usando los archivos de la carpeta." },
-  { label: "Añadir subtítulos", prompt: "Añade un título llamativo al principio del vídeo y un subtítulo de llamada a la acción al final." },
-  { label: "Aplicar Brandboard", prompt: "Aplica el estilo visual del Brandboard del cliente a todos los clips y textos." },
-  { label: "Look Dark-Fantasy", prompt: "Aplica el filtro dark-fantasy y transición fade inicial al montaje." },
+  {
+    label: "Director IA (Grill-me)",
+    prompt:
+      "Activa el modo Director IA (/grill-me): primero investiga tendencias en internet para este cliente/concepto con research_viral_trends, combina los rasgos activos de mis vídeos de referencia y propón la escena 1 para validarla hacia la pista S1.",
+  },
+  {
+    label: "Tendencias",
+    prompt:
+      "Investiga con research_viral_trends qué formatos, ganchos y ritmo del algoritmo están funcionando hoy para el concepto de este cliente.",
+  },
+  {
+    label: "Montaje 15s",
+    prompt:
+      "Crea un montaje dinámico de 15 segundos usando los archivos de la carpeta.",
+  },
+  {
+    label: "Añadir subtítulos",
+    prompt:
+      "Añade un título llamativo al principio del vídeo y un subtítulo de llamada a la acción al final.",
+  },
+  {
+    label: "Aplicar Brandboard",
+    prompt:
+      "Aplica el estilo visual del Brandboard del cliente a todos los clips y textos.",
+  },
+  {
+    label: "Look Dark-Fantasy",
+    prompt:
+      "Aplica el filtro dark-fantasy y transición fade inicial al montaje.",
+  },
 ];
 
 export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
@@ -41,24 +331,234 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   projectId,
   shareToken = null,
   composition,
+  folders,
   canUndo,
   onUndo,
   onAiCompositionApplied,
+  onBrandboardUpdated,
+  onMediaLibraryUpdated,
+  onTrashAssets,
+  onMoveAssets,
 }) => {
   const [messages, setMessages] = useState<StudioChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
-      text: "Soy tu Copiloto IA de Chron_0V4 Studio. Pídeme recortes, subtítulos, filtros o un montaje automático y lo aplicaré directo en tu timeline y código.",
+      text: "Soy tu Copiloto IA de Chron_0V4 Studio. Sube vídeos de referencia arriba para extraer sus recortes, tipografías y zooms, analiza tendencias virales o inicia Director IA (Grill-me) para crear tu guión en S1 escena por escena.",
     },
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const [showCleanPopup, setShowCleanPopup] = useState(false);
+  const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
+  const [busyCardMsgId, setBusyCardMsgId] = useState<string | null>(null);
+  const [moveFolderByMsg, setMoveFolderByMsg] = useState<Record<string, string>>(
+    {}
+  );
+
+  // Cerebro de Vídeos de Referencia
+  const [references, setReferences] = useState<ClientReferenceVideoDto[]>([]);
+  const [showRefDrawer, setShowRefDrawer] = useState(false);
+  const [uploadingRef, setUploadingRef] = useState(false);
+  const [refNotes, setRefNotes] = useState("");
+  const [refUrl, setRefUrl] = useState("");
+  const [refError, setRefError] = useState<string | null>(null);
+  const refFileInputRef = useRef<HTMLInputElement | null>(null);
+
   const msgSeqRef = useRef(0);
+
+  const studioQuery = shareToken
+    ? `?shareToken=${encodeURIComponent(shareToken)}`
+    : "";
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadRefs = async () => {
+      try {
+        const res = await fetch(
+          `/api/studio/${blockId}/references${studioQuery}`
+        );
+        const json = (await res.json()) as {
+          success?: boolean;
+          data?: ClientReferenceVideoDto[];
+        };
+        if (!cancelled && res.ok && json.success && Array.isArray(json.data)) {
+          setReferences(json.data);
+        }
+      } catch {
+        // non-blocking initial load
+      }
+    };
+    void loadRefs();
+    return () => {
+      cancelled = true;
+    };
+  }, [blockId, studioQuery]);
+
+  const handleUploadRefFile = async (file: File) => {
+    if (uploadingRef) return;
+    setUploadingRef(true);
+    setRefError(null);
+    setShowRefDrawer(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("title", file.name.replace(/\.[^.]+$/, ""));
+      if (refNotes.trim()) fd.append("userNotes", refNotes.trim());
+      if (refUrl.trim()) fd.append("sourceUrl", refUrl.trim());
+
+      const res = await fetch(
+        `/api/studio/${blockId}/references${studioQuery}`,
+        {
+          method: "POST",
+          body: fd,
+        }
+      );
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        data?: ClientReferenceVideoDto;
+      };
+      if (!res.ok || !json.success || !json.data) {
+        setRefError(json.error || "No se pudo analizar el vídeo de referencia.");
+        return;
+      }
+      setReferences((prev) => [json.data!, ...prev]);
+      setRefNotes("");
+      setRefUrl("");
+    } catch {
+      setRefError("Error de red subiendo la referencia.");
+    } finally {
+      setUploadingRef(false);
+    }
+  };
+
+  const handleCreateNoteRef = async () => {
+    if (uploadingRef || (!refNotes.trim() && !refUrl.trim())) return;
+    setUploadingRef(true);
+    setRefError(null);
+    try {
+      const res = await fetch(
+        `/api/studio/${blockId}/references${studioQuery}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title:
+              refNotes.trim().slice(0, 56) || "Referencia por URL / notas",
+            sourceUrl: refUrl.trim() || undefined,
+            userNotes: refNotes.trim() || undefined,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        success?: boolean;
+        error?: string;
+        data?: ClientReferenceVideoDto;
+      };
+      if (!res.ok || !json.success || !json.data) {
+        setRefError(json.error || "No se pudo guardar la referencia.");
+        return;
+      }
+      setReferences((prev) => [json.data!, ...prev]);
+      setRefNotes("");
+      setRefUrl("");
+    } catch {
+      setRefError("Error de red guardando la referencia.");
+    } finally {
+      setUploadingRef(false);
+    }
+  };
+
+  const handleToggleRefActive = async (refItem: ClientReferenceVideoDto) => {
+    try {
+      const res = await fetch(
+        `/api/studio/${blockId}/references${studioQuery}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            referenceId: refItem.id,
+            isActive: !refItem.isActive,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: ClientReferenceVideoDto;
+      };
+      if (res.ok && json.success && json.data) {
+        setReferences((prev) =>
+          prev.map((r) => (r.id === refItem.id ? json.data! : r))
+        );
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const handleToggleTrait = async (
+    refItem: ClientReferenceVideoDto,
+    traitId: string
+  ) => {
+    const nextSelected = refItem.analysis.traits
+      .map((t) =>
+        t.id === traitId ? { ...t, selected: !t.selected } : t
+      )
+      .filter((t) => t.selected)
+      .map((t) => t.id);
+
+    try {
+      const res = await fetch(
+        `/api/studio/${blockId}/references${studioQuery}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            referenceId: refItem.id,
+            selectedTraitIds: nextSelected,
+          }),
+        }
+      );
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: ClientReferenceVideoDto;
+      };
+      if (res.ok && json.success && json.data) {
+        setReferences((prev) =>
+          prev.map((r) => (r.id === refItem.id ? json.data! : r))
+        );
+      }
+    } catch {
+      // ignore transient error
+    }
+  };
+
+  const handleDeleteRef = async (referenceId: string) => {
+    try {
+      const qs = new URLSearchParams({ referenceId });
+      if (shareToken) qs.set("shareToken", shareToken);
+      const res = await fetch(
+        `/api/studio/${blockId}/references?${qs.toString()}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        setReferences((prev) => prev.filter((r) => r.id !== referenceId));
+      }
+    } catch {
+      // ignore
+    }
+  };
 
   const nextMsgId = (prefix: string) => {
     msgSeqRef.current += 1;
     return `${prefix}_${msgSeqRef.current}`;
+  };
+
+  const thumbUrl = (assetId: string) => {
+    const params = new URLSearchParams({ thumb: "sm" });
+    if (shareToken) params.set("shareToken", shareToken);
+    return `/api/media/${assetId}?${params.toString()}`;
   };
 
   const sendPrompt = async (promptText: string) => {
@@ -76,9 +576,6 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     setLoading(true);
 
     try {
-      const studioQuery = shareToken
-        ? `?shareToken=${encodeURIComponent(shareToken)}`
-        : "";
       const res = await fetch(`/api/studio/${blockId}/ai${studioQuery}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -99,6 +596,12 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
           reply: string;
           composition: StudioComposition;
           operations: CopilotOperationBadge[];
+          cullingProposal?: CullingProposal | null;
+          trashProposal?: TrashProposal | null;
+          trendBrief?: ViralTrendBrief | null;
+          grillProposal?: GrillSceneProposal | null;
+          brandboard?: StudioBrandboardDto | null;
+          mediaState?: MediaStatePayload;
         };
       };
 
@@ -116,6 +619,12 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
 
       const affectedIds = json.data.operations.flatMap((op) => op.clipIds);
       onAiCompositionApplied(json.data.composition, affectedIds);
+      if (json.data.brandboard && onBrandboardUpdated) {
+        onBrandboardUpdated(json.data.brandboard);
+      }
+      if (json.data.mediaState && onMediaLibraryUpdated) {
+        onMediaLibraryUpdated(json.data.mediaState);
+      }
 
       setMessages((prev) => [
         ...prev,
@@ -124,6 +633,10 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
           role: "assistant",
           text: json.data!.reply,
           operations: json.data!.operations,
+          cullingProposal: json.data!.cullingProposal ?? null,
+          trashProposal: json.data!.trashProposal ?? null,
+          trendBrief: json.data!.trendBrief ?? null,
+          grillProposal: json.data!.grillProposal ?? null,
         },
       ]);
     } catch {
@@ -140,12 +653,99 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     }
   };
 
+  const handleApproveGrillScene = async (
+    msgId: string,
+    proposal: GrillSceneProposal,
+    edited: { script: string; visual: string; chosenOption?: string }
+  ) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === msgId
+          ? {
+              ...m,
+              resolvedActionLabel: `Escena ${proposal.sceneIndex}/${proposal.totalScenes} aprobada hacia pista S1.`,
+            }
+          : m
+      )
+    );
+
+    const isLast = proposal.sceneIndex >= proposal.totalScenes;
+    const prompt = `APRUEBO Escena ${proposal.sceneIndex}/${proposal.totalScenes} ("${
+      proposal.title
+    }", rol: ${proposal.role}, duración: ${proposal.durationSec}s):
+- Guión / Copy final: "${edited.script}"
+- Dirección visual / recorte final: "${edited.visual}"${
+      edited.chosenOption ? `\n- Opción elegida: ${edited.chosenOption}` : ""
+    }${
+      proposal.suggestedAssetIds.length > 0
+        ? `\n- Archivos sugeridos: ${proposal.suggestedAssetIds.join(", ")}`
+        : ""
+    }
+
+Ejecuta add_script_block en S1 con estos datos exactos${
+      proposal.suggestedAssetIds.length > 0
+        ? ", coloca su clip correspondiente en V1 (y subtítulo T1 si hay copy)"
+        : ""
+    } y ${
+      isLast
+        ? "monta/sincroniza los clips finales en V1 y T1 según el guión S1 completo."
+        : `propón ahora la Escena ${proposal.sceneIndex + 1}/${proposal.totalScenes} llamando a propose_grill_scene.`
+    }`;
+
+    await sendPrompt(prompt);
+  };
+
+  const handleConfirmTrash = async (msgId: string, assetIds: string[]) => {
+    if (busyCardMsgId || assetIds.length === 0) return;
+    setBusyCardMsgId(msgId);
+    try {
+      await onTrashAssets(assetIds);
+      setConfirmingMsgId(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                resolvedActionLabel: `${assetIds.length} foto(s) enviadas a la Papelera (recuperables 7 días).`,
+              }
+            : m
+        )
+      );
+    } finally {
+      setBusyCardMsgId(null);
+    }
+  };
+
+  const handleMoveDiscards = async (msgId: string, assetIds: string[]) => {
+    const targetId = moveFolderByMsg[msgId];
+    if (busyCardMsgId || !targetId || assetIds.length === 0) return;
+    setBusyCardMsgId(msgId);
+    try {
+      await onMoveAssets(assetIds, targetId);
+      const targetName =
+        folders.find((f) => f.id === targetId)?.name ?? "subcarpeta";
+      setConfirmingMsgId(null);
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === msgId
+            ? {
+                ...m,
+                resolvedActionLabel: `${assetIds.length} foto(s) movidas a "${targetName}".`,
+              }
+            : m
+        )
+      );
+    } finally {
+      setBusyCardMsgId(null);
+    }
+  };
+
   return (
-    <aside className="flex-1 w-full bg-[#120d1d] lg:border-l border-[#4a454d] flex flex-col min-h-0 overflow-hidden">
+    <aside className="flex-1 w-full bg-[#120d1d] flex flex-col min-h-0 overflow-hidden relative">
       {/* Header */}
-      <div className="px-4 py-3 bg-[#1d1a23] border-b border-[#4a454d] flex items-center justify-between gap-2 shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="material-symbols-outlined text-[18px] text-[#d7bdec] ms-fill">
+      <div className="px-3 py-2 bg-[#1d1a23] border-b border-[#4a454d] flex items-center justify-between gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <span className="material-symbols-outlined text-[16px] text-[#d7bdec] ms-fill">
             auto_awesome
           </span>
           <span className="stitch-headline-sm text-[#e7e0ec] uppercase truncate">
@@ -156,37 +756,202 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
           <button
             type="button"
             onClick={onUndo}
-            className="px-2 py-1 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] stitch-label-micro text-[#d2c1d6] cursor-pointer"
+            className="px-2 py-0.5 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] stitch-label-micro text-[#d2c1d6] cursor-pointer shrink-0"
           >
             Deshacer
           </button>
         )}
       </div>
 
-      {/* Quick Chips */}
-      <div className="px-3 py-2.5 border-b border-[#4a454d]/60 flex flex-wrap gap-1.5 bg-[#15121a] shrink-0">
+      {/* Quick Chips + Limpiar Button */}
+      <div className="px-2.5 py-2 border-b border-[#4a454d]/60 flex flex-wrap gap-1.5 bg-[#15121a] shrink-0">
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => setShowCleanPopup(true)}
+          className="px-2 py-1 rounded-[5px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/55 stitch-data-mono text-[#d7bdec] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+          title="Analizar ráfagas repetidas y elegir Top 3 mejores"
+        >
+          <span className="material-symbols-outlined text-[14px]">
+            cleaning_services
+          </span>
+          <span>Limpiar</span>
+        </button>
+
         {QUICK_PROMPTS.map((qp) => (
           <button
             key={qp.label}
             type="button"
             disabled={loading}
             onClick={() => void sendPrompt(qp.prompt)}
-            className="px-2.5 py-1 rounded-[6px] bg-[#211e27] hover:bg-[#1b082d] border border-[#4a454d] stitch-data-mono text-[11px] text-[#d2c1d6] hover:text-[#d7bdec] transition-colors cursor-pointer disabled:opacity-50"
+            className={`px-2 py-1 rounded-[5px] border stitch-data-mono transition-colors cursor-pointer disabled:opacity-50 ${
+              qp.label.startsWith("Director IA") || qp.label === "Tendencias"
+                ? "bg-[#142029] hover:bg-[#1a2c38] border-[#38bdf8]/45 text-[#7dd3fc]"
+                : "bg-[#211e27] hover:bg-[#1b082d] border-[#4a454d] text-[#d2c1d6] hover:text-[#d7bdec]"
+            }`}
           >
             {qp.label}
           </button>
         ))}
       </div>
 
+      {/* Collapsible Cerebro de Referencias */}
+      <div className="border-b border-[#4a454d]/70 bg-[#14101c] shrink-0">
+        <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => setShowRefDrawer((v) => !v)}
+            className="flex items-center gap-1.5 stitch-label-micro uppercase text-[#d7bdec] hover:text-white cursor-pointer min-w-0"
+          >
+            <span className="material-symbols-outlined text-[14px]">
+              psychology
+            </span>
+            <span className="truncate">
+              Cerebro de Referencias (
+              {references.filter((r) => r.isActive).length}/{references.length})
+            </span>
+            <span className="material-symbols-outlined text-[14px]">
+              {showRefDrawer ? "expand_less" : "expand_more"}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            disabled={uploadingRef}
+            onClick={() => refFileInputRef.current?.click()}
+            className="px-2 py-0.5 rounded-[4px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/55 stitch-label-micro uppercase text-[#d7bdec] cursor-pointer disabled:opacity-50 shrink-0"
+          >
+            {uploadingRef ? "Analizando..." : "+ Vídeo Ref"}
+          </button>
+
+          <input
+            ref={refFileInputRef}
+            type="file"
+            accept="video/*,.mp4,.mov,.webm,.m4v"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void handleUploadRefFile(f);
+            }}
+          />
+        </div>
+
+        {showRefDrawer && (
+          <div className="px-2.5 pb-2.5 space-y-2 border-t border-[#4a454d]/50 pt-2 max-h-64 overflow-y-auto">
+            <div className="space-y-1.5">
+              <input
+                type="text"
+                value={refNotes}
+                onChange={(e) => setRefNotes(e.target.value)}
+                placeholder="Qué te gusta: recortes 0.8s, zoom, tipografía..."
+                className="w-full bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[5px] px-2 py-1 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
+              />
+              <div className="flex items-center gap-1">
+                <input
+                  type="url"
+                  value={refUrl}
+                  onChange={(e) => setRefUrl(e.target.value)}
+                  placeholder="URL Reel / TikTok opcional..."
+                  className="flex-1 min-w-0 bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[5px] px-2 py-1 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={uploadingRef || (!refNotes.trim() && !refUrl.trim())}
+                  onClick={() => void handleCreateNoteRef()}
+                  className="px-2 py-1 rounded-[5px] bg-[#211e27] border border-[#4a454d] hover:border-[#d7bdec] stitch-label-micro uppercase text-[#d2c1d6] cursor-pointer disabled:opacity-40 shrink-0"
+                >
+                  + Nota
+                </button>
+              </div>
+              {refError && (
+                <p className="stitch-label-micro text-[#ffb4ab]">{refError}</p>
+              )}
+            </div>
+
+            {references.length === 0 ? (
+              <p className="stitch-body-sm text-[#9c8bb8]">
+                Sube un vídeo de ejemplo (+ Vídeo Ref) para extraer sus
+                recortes, tipografía y zooms como chips activables.
+              </p>
+            ) : (
+              <div className="space-y-2">
+                {references.map((refItem) => (
+                  <div
+                    key={refItem.id}
+                    className={`p-2 rounded-[6px] border space-y-1.5 ${
+                      refItem.isActive
+                        ? "bg-[#1d1a23] border-[#d7bdec]/45"
+                        : "bg-[#120f18] border-[#4a454d]/60 opacity-65"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="stitch-data-mono text-[#e7e0ec] truncate font-semibold">
+                        {refItem.title}
+                      </span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleRefActive(refItem)}
+                          className={`px-1.5 py-0.5 rounded-[4px] border stitch-label-micro uppercase cursor-pointer ${
+                            refItem.isActive
+                              ? "bg-[#1b082d] border-[#d7bdec] text-[#d7bdec]"
+                              : "bg-[#211e27] border-[#4a454d] text-[#9c8bb8]"
+                          }`}
+                        >
+                          {refItem.isActive ? "Activo" : "Pausado"}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="Eliminar referencia"
+                          onClick={() => void handleDeleteRef(refItem.id)}
+                          className="p-0.5 rounded text-[#9c8bb8] hover:text-[#ffb4ab] cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[14px]">
+                            delete
+                          </span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <p className="stitch-label-micro text-[#ccc4ce] leading-snug">
+                      {refItem.analysis.summary}
+                    </p>
+
+                    <div className="flex flex-wrap gap-1">
+                      {refItem.analysis.traits.map((tr) => (
+                        <button
+                          key={tr.id}
+                          type="button"
+                          title={tr.detail}
+                          onClick={() => void handleToggleTrait(refItem, tr.id)}
+                          className={`px-1.5 py-0.5 rounded-[4px] border stitch-label-micro text-left transition-colors cursor-pointer ${
+                            tr.selected
+                              ? "bg-[#1b082d] border-[#d7bdec]/70 text-[#d7bdec]"
+                              : "bg-[#100d15] border-[#4a454d] text-[#9c8bb8] line-through"
+                          }`}
+                        >
+                          [{TRAIT_CAT_LABEL[tr.category]}] {tr.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
       {/* Messages + Live Operations Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
         {messages.map((msg) => (
           <div
             key={msg.id}
-            className={`rounded-[8px] p-3 border space-y-2 ${
+            className={`rounded-[7px] p-2.5 border space-y-2 ${
               msg.role === "user"
-                ? "bg-[#1b082d] border-[#4a454d] ml-4"
-                : "bg-[#211e27] border-[#4a454d] mr-2"
+                ? "bg-[#1b082d] border-[#4a454d] ml-3"
+                : "bg-[#211e27] border-[#4a454d] mr-1"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -199,14 +964,14 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
             </p>
 
             {msg.operations && msg.operations.length > 0 && (
-              <div className="space-y-1.5 pt-1 border-t border-[#4a454d]/50">
+              <div className="space-y-1 pt-1 border-t border-[#4a454d]/50">
                 {msg.operations.map((op) => (
                   <div
                     key={op.id}
-                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-[6px] bg-[#100d15] border border-[#4a454d]"
+                    className="flex items-center justify-between gap-2 px-2 py-1 rounded-[5px] bg-[#100d15] border border-[#4a454d]"
                   >
-                    <span className="flex items-center gap-1.5 stitch-data-mono text-[11px] text-[#d7bdec] min-w-0">
-                      <span className="material-symbols-outlined text-[14px] text-[#d1c5b6] shrink-0">
+                    <span className="flex items-center gap-1.5 stitch-data-mono text-[#d7bdec] min-w-0">
+                      <span className="material-symbols-outlined text-[13px] text-[#d1c5b6] shrink-0">
                         check_circle
                       </span>
                       <span className="truncate">{op.label}</span>
@@ -215,15 +980,237 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
                 ))}
               </div>
             )}
+
+            {/* Culling Proposal Interactive Card */}
+            {msg.cullingProposal && (
+              <div className="rounded-[6px] bg-[#100d15] border border-[#4a454d] p-2 space-y-2">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <span className="stitch-label-micro uppercase text-[#d7bdec]">
+                    {msg.cullingProposal.repeatedGroupsCount} ráfaga(s) repetida(s)
+                  </span>
+                  <span className="stitch-data-mono text-[#d1c5b6]">
+                    {msg.cullingProposal.totalKeep} Top ·{" "}
+                    {msg.cullingProposal.totalDiscard} sobrantes
+                  </span>
+                </div>
+
+                {msg.cullingProposal.groups.slice(0, 6).map((grp) => (
+                  <div
+                    key={grp.groupIndex}
+                    className="p-1.5 rounded-[5px] bg-[#1d1a23] border border-[#4a454d]/70 space-y-1.5"
+                  >
+                    <p className="stitch-data-mono text-[#e7e0ec] truncate">
+                      {grp.label}
+                    </p>
+                    <p className="stitch-body-sm text-[#ccc4ce] leading-snug">
+                      {grp.reason}
+                    </p>
+                    <div className="flex flex-wrap gap-1">
+                      {grp.keepIds.map((id) => (
+                        <div
+                          key={id}
+                          className="relative w-8 h-8 rounded-[4px] overflow-hidden border border-[#d7bdec]"
+                          title="Conservada (Top 3)"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={thumbUrl(id)}
+                            alt="Top 3"
+                            className="w-full h-full object-cover"
+                          />
+                          <span className="absolute bottom-0 inset-x-0 bg-[#1b082d]/90 text-[7px] font-mono text-center text-[#d7bdec]">
+                            TOP
+                          </span>
+                        </div>
+                      ))}
+                      {grp.discardIds.slice(0, 6).map((id) => (
+                        <div
+                          key={id}
+                          className="relative w-8 h-8 rounded-[4px] overflow-hidden border border-[#4a454d] opacity-45"
+                          title="Redundante propuesta para Papelera"
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={thumbUrl(id)}
+                            alt="Redundante"
+                            className="w-full h-full object-cover grayscale"
+                          />
+                        </div>
+                      ))}
+                      {grp.discardIds.length > 6 && (
+                        <span className="px-1.5 flex items-center stitch-label-micro text-[#ccc4ce]">
+                          +{grp.discardIds.length - 6}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                ))}
+
+                {msg.resolvedActionLabel ? (
+                  <p className="stitch-data-mono text-[#d7bdec] bg-[#1b082d] px-2 py-1 rounded-[4px] border border-[#d7bdec]/40">
+                    ✓ {msg.resolvedActionLabel}
+                  </p>
+                ) : msg.cullingProposal.totalDiscard > 0 ? (
+                  confirmingMsgId === msg.id ? (
+                    <div className="p-2 rounded-[5px] bg-[#93000a]/20 border border-[#ffb4ab]/50 space-y-1.5">
+                      <p className="stitch-body-sm text-[#ffb4ab]">
+                        ¿Confirmas mover{" "}
+                        <strong>{msg.cullingProposal.totalDiscard}</strong>{" "}
+                        foto(s) a la Papelera? Podrás recuperarlas durante 7
+                        días.
+                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={busyCardMsgId === msg.id}
+                          onClick={() =>
+                            void handleConfirmTrash(
+                              msg.id,
+                              msg.cullingProposal!.discardIds
+                            )
+                          }
+                          className="flex-1 py-1 px-2 rounded-[4px] bg-[#ffb4ab] text-[#3b0b0c] stitch-label-micro uppercase cursor-pointer disabled:opacity-50"
+                        >
+                          Sí, enviar {msg.cullingProposal.totalDiscard} fotos
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmingMsgId(null)}
+                          className="py-1 px-2 rounded-[4px] bg-[#211e27] border border-[#4a454d] text-[#ccc4ce] stitch-label-micro uppercase cursor-pointer"
+                        >
+                          Cancelar
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setConfirmingMsgId(msg.id)}
+                        className="w-full py-1.5 px-2.5 rounded-[5px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/50 text-[#d7bdec] stitch-label-micro uppercase flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[14px]">
+                          delete_sweep
+                        </span>
+                        <span>
+                          Mover {msg.cullingProposal.totalDiscard} a Papelera
+                          (7d)
+                        </span>
+                      </button>
+
+                      {folders.length > 0 && (
+                        <div className="flex items-center gap-1">
+                          <select
+                            aria-label="Subcarpeta destino"
+                            value={moveFolderByMsg[msg.id] ?? ""}
+                            onChange={(e) =>
+                              setMoveFolderByMsg((prev) => ({
+                                ...prev,
+                                [msg.id]: e.target.value,
+                              }))
+                            }
+                            className="flex-1 min-w-0 bg-[#1d1a23] border border-[#4a454d] rounded-[4px] px-2 py-1 stitch-body-sm text-[#ccc4ce]"
+                          >
+                            <option value="">O mover sobrantes a...</option>
+                            {folders.map((f) => (
+                              <option key={f.id} value={f.id}>
+                                {f.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            disabled={
+                              !moveFolderByMsg[msg.id] ||
+                              busyCardMsgId === msg.id
+                            }
+                            onClick={() =>
+                              void handleMoveDiscards(
+                                msg.id,
+                                msg.cullingProposal!.discardIds
+                              )
+                            }
+                            className="px-2 py-1 rounded-[4px] bg-[#211e27] border border-[#4a454d] text-[#d2c1d6] stitch-label-micro uppercase cursor-pointer disabled:opacity-40"
+                          >
+                            Mover
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )
+                ) : (
+                  <p className="stitch-body-sm text-[#d2c1d6]">
+                    No hay duplicados que superen las 3 mejores fotos por
+                    escena.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* Explicit Trash Proposal Card (from AI tool) */}
+            {msg.trashProposal && msg.trashProposal.assetIds.length > 0 && (
+              <div className="rounded-[6px] bg-[#93000a]/15 border border-[#ffb4ab]/45 p-2 space-y-1.5">
+                {msg.resolvedActionLabel ? (
+                  <p className="stitch-data-mono text-[#d7bdec]">
+                    ✓ {msg.resolvedActionLabel}
+                  </p>
+                ) : (
+                  <>
+                    <p className="stitch-body-sm text-[#ffb4ab]">
+                      Confirmar Papelera:{" "}
+                      <strong>{msg.trashProposal.assetIds.length}</strong>{" "}
+                      archivo(s) (recuperables 7 días).{" "}
+                      <span className="text-[#ccc4ce]">
+                        {msg.trashProposal.reason}
+                      </span>
+                    </p>
+                    <button
+                      type="button"
+                      disabled={busyCardMsgId === msg.id}
+                      onClick={() =>
+                        void handleConfirmTrash(
+                          msg.id,
+                          msg.trashProposal!.assetIds
+                        )
+                      }
+                      className="w-full py-1.5 px-2.5 rounded-[5px] bg-[#ffb4ab] text-[#3b0b0c] stitch-label-micro uppercase cursor-pointer disabled:opacity-50"
+                    >
+                      Confirmar envío ({msg.trashProposal.assetIds.length}{" "}
+                      archivos)
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
+
+            {/* Viral Trend Insights Card */}
+            {msg.trendBrief && <TrendBriefCard brief={msg.trendBrief} />}
+
+            {/* Director IA /grill-me Scene-by-Scene Interactive Card */}
+            {msg.grillProposal && (
+              <GrillSceneCard
+                proposal={msg.grillProposal}
+                thumbUrl={thumbUrl}
+                loading={loading}
+                resolvedLabel={msg.resolvedActionLabel}
+                onApprove={(edited) =>
+                  void handleApproveGrillScene(
+                    msg.id,
+                    msg.grillProposal!,
+                    edited
+                  )
+                }
+              />
+            )}
           </div>
         ))}
 
         {loading && (
-          <div className="rounded-[8px] p-3 bg-[#211e27] border border-[#4a454d] flex items-center gap-2 stitch-data-mono text-[12px] text-[#d7bdec]">
-            <span className="material-symbols-outlined text-[16px] animate-spin">
+          <div className="rounded-[7px] p-2.5 bg-[#211e27] border border-[#4a454d] flex items-center gap-2 stitch-data-mono text-[#d7bdec]">
+            <span className="material-symbols-outlined text-[15px] animate-spin">
               autorenew
             </span>
-            <span>Editando composición en vivo...</span>
+            <span>Analizando y editando...</span>
           </div>
         )}
       </div>
@@ -234,25 +1221,76 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
           e.preventDefault();
           void sendPrompt(input);
         }}
-        className="p-3 bg-[#1d1a23] border-t border-[#4a454d] flex items-center gap-2 shrink-0"
+        className="p-2.5 bg-[#1d1a23] border-t border-[#4a454d] flex items-center gap-1.5 shrink-0"
       >
         <input
           type="text"
           value={input}
           onChange={(e) => setInput(e.target.value)}
           disabled={loading}
-          placeholder="Pide un corte, efecto o ritmo..."
-          className="flex-1 min-w-0 bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[6px] px-3 py-2 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
+          placeholder="Edita clips, carpetas o branding..."
+          className="flex-1 min-w-0 bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[6px] px-2.5 py-1.5 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
         />
         <button
           type="submit"
           disabled={loading || !input.trim()}
           aria-label="Enviar instrucción al Copiloto IA"
-          className="px-3 py-2 rounded-[6px] bg-[#d7bdec] text-[#3b284e] hover:brightness-110 disabled:opacity-50 cursor-pointer flex items-center justify-center shadow-[2px_2px_0px_#07050c]"
+          className="px-2.5 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] hover:brightness-110 disabled:opacity-50 cursor-pointer flex items-center justify-center shadow-[2px_2px_0px_#07050c]"
         >
-          <span className="material-symbols-outlined text-[18px]">send</span>
+          <span className="material-symbols-outlined text-[16px]">send</span>
         </button>
       </form>
+
+      {/* "Limpiar" Broom Confirmation Popup (<= 50 words) */}
+      {showCleanPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirmar limpieza inteligente de fotos"
+          className="fixed inset-0 z-[75] bg-[#07050c]/85 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowCleanPopup(false);
+          }}
+        >
+          <div className="w-full max-w-sm bg-[#1d1a23] border border-[#d7bdec]/50 rounded-[10px] shadow-[6px_6px_0px_#040208] p-4 space-y-3">
+            <div className="flex items-center gap-2">
+              <span className="material-symbols-outlined text-[20px] text-[#d7bdec]">
+                cleaning_services
+              </span>
+              <h3 className="stitch-headline-sm text-[#e7e0ec] uppercase">
+                Limpiar ráfagas repetidas
+              </h3>
+            </div>
+            <p className="stitch-body-sm text-[#ccc4ce] leading-relaxed">
+              Agrupa automáticamente tus fotos repetidas o en ráfaga, conserva
+              las 3 mejores de cada escena y te propone enviar las sobrantes a
+              la Papelera (recuperables 7 días). No borra nada ni crea
+              subcarpetas sin tu confirmación.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowCleanPopup(false)}
+                className="px-3 py-1.5 rounded-[6px] bg-[#211e27] border border-[#4a454d] text-[#ccc4ce] stitch-label-micro uppercase cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowCleanPopup(false);
+                  void sendPrompt(
+                    "Ejecuta analyze_duplicate_bursts sobre todas las fotos activas para agrupar ráfagas repetidas, conservar las 3 mejores de cada grupo repetido y proponerme qué hacer con las sobrantes sin crear subcarpetas ni borrar nada."
+                  );
+                }}
+                className="px-3 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-label-micro uppercase cursor-pointer shadow-[2px_2px_0px_#07050c] hover:brightness-110"
+              >
+                Confirmar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </aside>
   );
 };

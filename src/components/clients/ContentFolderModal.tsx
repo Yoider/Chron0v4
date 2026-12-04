@@ -1016,7 +1016,10 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
               {canOpenStudio && (
                 <a
                   href={buildStudioHref()}
-                  onClick={() => sound.playClick()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sound.playClick();
+                  }}
                   className="w-full bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase tracking-wider py-3 px-4 rounded-[8px] flex items-center justify-center gap-2 shadow-[2px_2px_0px_#07050c] hover:brightness-110 transition-all cursor-pointer shrink-0 no-underline"
                 >
                   <span className="material-symbols-outlined text-[20px]">
@@ -1543,7 +1546,10 @@ export const ContentFolderModal: React.FC<ContentFolderModalProps> = ({
                 {canOpenStudio && (
                   <a
                     href={buildStudioHref(previewAsset.id)}
-                    onClick={() => sound.playClick()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      sound.playClick();
+                    }}
                     className="px-3 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-label-micro uppercase inline-flex items-center gap-1 cursor-pointer no-underline"
                   >
                     <span className="material-symbols-outlined text-[15px]">

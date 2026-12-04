@@ -93,10 +93,14 @@ export async function renderCompositionWithFfmpeg(params: {
   }
 
   const v1Track = params.composition.tracks.find((t) => t.id === "V1");
+  const o1Track = params.composition.tracks.find((t) => t.id === "O1");
   const t1Track = params.composition.tracks.find((t) => t.id === "T1");
   const vClips: StudioClip[] = [...(v1Track?.clips ?? [])].sort(
     (a, b) => a.startSec - b.startSec
   );
+  const oClips: StudioClip[] = o1Track?.muted
+    ? []
+    : [...(o1Track?.clips ?? [])].sort((a, b) => a.startSec - b.startSec);
 
   if (vClips.length === 0) {
     return {
@@ -105,9 +109,13 @@ export async function renderCompositionWithFfmpeg(params: {
     };
   }
 
-  const assetIds = vClips
-    .map((c) => c.assetId)
-    .filter((id): id is string => Boolean(id));
+  const assetIds = Array.from(
+    new Set(
+      [...vClips, ...oClips]
+        .map((c) => c.assetId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
 
   const dbAssets = await prisma.contentAsset.findMany({
     where: {
@@ -120,6 +128,7 @@ export async function renderCompositionWithFfmpeg(params: {
 
   const args: string[] = ["-y"];
   const validClips: Array<{ clip: StudioClip; absPath: string }> = [];
+  const validOverlays: Array<{ clip: StudioClip; absPath: string }> = [];
 
   for (const clip of vClips) {
     if (!clip.assetId) continue;
@@ -133,6 +142,15 @@ export async function renderCompositionWithFfmpeg(params: {
       };
     }
     validClips.push({ clip, absPath });
+  }
+
+  for (const clip of oClips) {
+    if (!clip.assetId) continue;
+    const dbAsset = assetById.get(clip.assetId);
+    if (!dbAsset || dbAsset.mediaKind === "VIDEO") continue;
+    const absPath = resolveSafeMediaPath(dbAsset.storagePath);
+    if (!fs.existsSync(absPath)) continue;
+    validOverlays.push({ clip, absPath });
   }
 
   if (validClips.length === 0) {
@@ -169,9 +187,42 @@ export async function renderCompositionWithFfmpeg(params: {
       clip.saturation
     );
 
-    filterParts.push(
-      `[${index}:v]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},setsar=1,fps=${fps},setpts=${speedFactor.toFixed(3)}*(PTS-STARTPTS),${colorExpr}[v${index}]`
-    );
+    const scale = Math.max(0.15, Math.min(3.5, clip.scale ?? 1));
+    const xPct = Math.max(0, Math.min(1, (clip.xPercent ?? 50) / 100));
+    const yPct = Math.max(0, Math.min(1, (clip.yPercent ?? 50) / 100));
+    const rotDeg = clip.rotationDeg ?? 0;
+    const opacity = Math.max(0.05, Math.min(1, clip.opacity ?? 1));
+
+    let spatialExpr = `scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height}`;
+    if (scale >= 1.01) {
+      const scaledW = Math.max(width, Math.round((width * scale) / 2) * 2);
+      const scaledH = Math.max(height, Math.round((height * scale) / 2) * 2);
+      spatialExpr = `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,crop=${width}:${height}:(iw-${width})*${xPct.toFixed(
+        3
+      )}:(ih-${height})*${yPct.toFixed(3)}`;
+    } else if (scale < 0.99) {
+      const scaledW = Math.max(16, Math.round((width * scale) / 2) * 2);
+      const scaledH = Math.max(16, Math.round((height * scale) / 2) * 2);
+      spatialExpr = `scale=${scaledW}:${scaledH}:force_original_aspect_ratio=increase,crop=${scaledW}:${scaledH},pad=${width}:${height}:(${width}-${scaledW})*${xPct.toFixed(
+        3
+      )}:(${height}-${scaledH})*${yPct.toFixed(3)}:color=0x07050c`;
+    }
+
+    const extraFilters: string[] = [spatialExpr, "setsar=1", `fps=${fps}`, `setpts=${speedFactor.toFixed(3)}*(PTS-STARTPTS)`, colorExpr];
+    if (Math.abs(rotDeg) >= 1) {
+      const rad = ((rotDeg * Math.PI) / 180).toFixed(4);
+      extraFilters.push(`rotate=${rad}:c=0x07050c:ow=${width}:oh=${height}`);
+    }
+    if (opacity < 0.99) {
+      extraFilters.push(
+        `format=rgb24,lutrgb=r='val*${opacity.toFixed(
+          2
+        )}':g='val*${opacity.toFixed(2)}':b='val*${opacity.toFixed(2)}'`
+      );
+    }
+    extraFilters.push("format=yuv420p");
+
+    filterParts.push(`[${index}:v]${extraFilters.join(",")}[v${index}]`);
     concatInputs.push(`[v${index}]`);
   });
 
@@ -180,20 +231,58 @@ export async function renderCompositionWithFfmpeg(params: {
     `${concatInputs.join("")}concat=n=${validClips.length}:v=1:a=0[${currentLabel}]`
   );
 
+  // Composite O1 overlay image layers
+  validOverlays.forEach(({ clip, absPath }, idx) => {
+    const inputIdx = validClips.length + idx;
+    const endSec = clip.startSec + clip.durationSec;
+    args.push("-loop", "1", "-t", endSec.toFixed(2), "-i", absPath);
+
+    const scale = Math.max(0.15, Math.min(3.5, clip.scale ?? 0.55));
+    const targetW = Math.max(24, Math.round((width * scale) / 2) * 2);
+    const xPct = ((clip.xPercent ?? 50) / 100).toFixed(3);
+    const yPct = ((clip.yPercent ?? 50) / 100).toFixed(3);
+    const rotDeg = clip.rotationDeg ?? 0;
+    const opacity = Math.max(0.05, Math.min(1, clip.opacity ?? 1));
+
+    const ovChain: string[] = [`scale=${targetW}:-2`, "format=rgba"];
+    if (opacity < 0.99) {
+      ovChain.push(`colorchannelmixer=aa=${opacity.toFixed(2)}`);
+    }
+    if (Math.abs(rotDeg) >= 1) {
+      const rad = ((rotDeg * Math.PI) / 180).toFixed(4);
+      ovChain.push(`rotate=${rad}:c=black@0:ow=rotw(${rad}):oh=roth(${rad})`);
+    }
+    filterParts.push(`[${inputIdx}:v]${ovChain.join(",")}[ov${idx}]`);
+
+    const nextLabel = `vov${idx}`;
+    const start = clip.startSec.toFixed(2);
+    const end = endSec.toFixed(2);
+    filterParts.push(
+      `[${currentLabel}][ov${idx}]overlay=x='W*${xPct}-w/2':y='H*${yPct}-h/2':eof_action=pass:enable='between(t,${start},${end})'[${nextLabel}]`
+    );
+    currentLabel = nextLabel;
+  });
+
   const textClips = t1Track?.muted ? [] : [...(t1Track?.clips ?? [])];
   textClips.forEach((txt, idx) => {
     const content = (txt.textContent ?? txt.label).trim();
     if (!content) return;
     const nextLabel = `vtxt${idx}`;
-    const yExpr = `h*${((txt.yPercent ?? 76) / 100).toFixed(2)}-th/2`;
+    const scale = Math.max(0.3, Math.min(3.0, txt.scale ?? 1));
+    const xExpr = `w*${((txt.xPercent ?? 50) / 100).toFixed(3)}-text_w/2`;
+    const yExpr = `h*${((txt.yPercent ?? 76) / 100).toFixed(3)}-th/2`;
     const fontColor = (txt.textColor || "#d7bdec").replace("#", "0x");
-    const fontSize = Math.round(txt.fontSize ?? 36);
+    const fontSize = Math.max(
+      14,
+      Math.min(160, Math.round((txt.fontSize ?? 38) * scale))
+    );
+    const alpha = Math.max(0.05, Math.min(1, txt.opacity ?? 1)).toFixed(2);
     const start = txt.startSec.toFixed(2);
     const end = (txt.startSec + txt.durationSec).toFixed(2);
     filterParts.push(
       `[${currentLabel}]drawtext=text='${escapeDrawtext(
         content
-      )}':fontcolor=${fontColor}:fontsize=${fontSize}:x=(w-text_w)/2:y=${yExpr}:box=1:boxcolor=0x07050c@0.72:boxborderw=14:enable='between(t,${start},${end})'[${nextLabel}]`
+      )}':fontcolor=${fontColor}:fontsize=${fontSize}:alpha=${alpha}:x=${xExpr}:y=${yExpr}:box=1:boxcolor=0x07050c@0.72:boxborderw=14:enable='between(t,${start},${end})'[${nextLabel}]`
     );
     currentLabel = nextLabel;
   });

@@ -607,6 +607,7 @@ export interface ContentAsset {
   storagePath: string;
   uploadedBy: string;
   caption: string | null;
+  trashedAt?: string | null;
   createdAt: string;
 }
 

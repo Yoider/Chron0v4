@@ -3,10 +3,19 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   getCssFilterForClip,
+  normalizeStudioComposition,
   studioCompositionSchema,
   type StudioClip,
   type StudioComposition,
 } from "@/lib/studio/compositionTypes";
+
+interface TransformPatch {
+  xPercent?: number;
+  yPercent?: number;
+  scale?: number;
+  rotationDeg?: number;
+  opacity?: number;
+}
 
 interface StudioPreviewPlayerProps {
   composition: StudioComposition;
@@ -16,9 +25,23 @@ interface StudioPreviewPlayerProps {
   viewMode: "preview" | "code";
   watermarkAssetId?: string | null;
   shareToken?: string | null;
+  selectedClipId: string | null;
+  onSelectClip: (clipId: string | null) => void;
+  onTransformClip: (clipId: string, patch: TransformPatch) => void;
+  onUpdateTextContent: (clipId: string, text: string) => void;
+  onDuplicateClip?: (clipId: string) => void;
+  onDeleteClip?: (clipId: string) => void;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
   onApplyCodeComposition: (next: StudioComposition) => void;
+}
+
+interface LiveTransformState {
+  clipId: string;
+  xPercent: number;
+  yPercent: number;
+  scale: number;
+  rotationDeg: number;
 }
 
 function formatTimecode(sec: number): string {
@@ -32,6 +55,16 @@ function formatTimecode(sec: number): string {
   ).padStart(2, "0")}`;
 }
 
+function getDefaultCoords(clip: StudioClip): { x: number; y: number } {
+  if (clip.trackId === "O1") {
+    return { x: clip.xPercent ?? 78, y: clip.yPercent ?? 72 };
+  }
+  if (clip.trackId === "T1") {
+    return { x: clip.xPercent ?? 50, y: clip.yPercent ?? 76 };
+  }
+  return { x: clip.xPercent ?? 50, y: clip.yPercent ?? 50 };
+}
+
 export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   composition,
   currentTime,
@@ -40,6 +73,12 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   viewMode,
   watermarkAssetId,
   shareToken = null,
+  selectedClipId,
+  onSelectClip,
+  onTransformClip,
+  onUpdateTextContent,
+  onDuplicateClip,
+  onDeleteClip,
   onTogglePlay,
   onSeek,
   onApplyCodeComposition,
@@ -51,10 +90,19 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
     const qs = params.toString();
     return qs ? `/api/media/${assetId}?${qs}` : `/api/media/${assetId}`;
   };
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [codeText, setCodeText] = useState("");
   const [codeDirty, setCodeDirty] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
+
+  const [liveTransform, setLiveTransform] = useState<LiveTransformState | null>(
+    null
+  );
+  const [snapCenterX, setSnapCenterX] = useState(false);
+  const [snapCenterY, setSnapCenterY] = useState(false);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [inlineTextDraft, setInlineTextDraft] = useState("");
 
   const v1Track = composition.tracks.find((t) => t.id === "V1");
   const o1Track = composition.tracks.find((t) => t.id === "O1");
@@ -86,6 +134,16 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
         currentTime >= c.startSec && currentTime < c.startSec + c.durationSec
     );
   }, [t1Track, currentTime]);
+
+  const selectedStageClip: StudioClip | null = useMemo(() => {
+    if (!selectedClipId) return null;
+    if (activeBaseClip?.id === selectedClipId) return activeBaseClip;
+    const ov = activeOverlays.find((c) => c.id === selectedClipId);
+    if (ov) return ov;
+    const txt = activeTexts.find((c) => c.id === selectedClipId);
+    if (txt) return txt;
+    return null;
+  }, [selectedClipId, activeBaseClip, activeOverlays, activeTexts]);
 
   // Keep HTML5 <video> element synchronized with playhead & clip trim/speed
   useEffect(() => {
@@ -132,7 +190,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
       }
       setCodeError(null);
       setCodeDirty(false);
-      onApplyCodeComposition(result.data);
+      onApplyCodeComposition(normalizeStudioComposition(result.data));
     } catch (err) {
       setCodeError(
         err instanceof Error ? err.message : "Error de sintaxis JSON"
@@ -140,20 +198,205 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
     }
   };
 
+  const getEffectiveTransform = (clip: StudioClip) => {
+    if (liveTransform && liveTransform.clipId === clip.id) {
+      return {
+        xPercent: liveTransform.xPercent,
+        yPercent: liveTransform.yPercent,
+        scale: liveTransform.scale,
+        rotationDeg: liveTransform.rotationDeg,
+      };
+    }
+    const defs = getDefaultCoords(clip);
+    return {
+      xPercent: defs.x,
+      yPercent: defs.y,
+      scale: clip.scale ?? 1,
+      rotationDeg: clip.rotationDeg ?? 0,
+    };
+  };
+
+  const startStageTransform = (
+    e: React.PointerEvent,
+    clip: StudioClip,
+    mode: "move" | "scale" | "rotate"
+  ) => {
+    if (e.button !== 0 || editingTextId === clip.id) return;
+    e.stopPropagation();
+    e.preventDefault();
+    onSelectClip(clip.id);
+
+    const stage = e.currentTarget.closest("[data-studio-stage]") as HTMLElement | null;
+    if (!stage) return;
+    const stageRect = stage.getBoundingClientRect();
+    const initial = getEffectiveTransform(clip);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const elemCenterX = stageRect.left + (initial.xPercent / 100) * stageRect.width;
+    const elemCenterY = stageRect.top + (initial.yPercent / 100) * stageRect.height;
+    const startDist = Math.max(
+      14,
+      Math.hypot(startX - elemCenterX, startY - elemCenterY)
+    );
+
+    let latest: LiveTransformState = {
+      clipId: clip.id,
+      ...initial,
+    };
+    setLiveTransform(latest);
+
+    const onMove = (ev: PointerEvent) => {
+      if (mode === "move") {
+        const dxPct = ((ev.clientX - startX) / stageRect.width) * 100;
+        const dyPct = ((ev.clientY - startY) / stageRect.height) * 100;
+        let nextX = Math.min(150, Math.max(-50, initial.xPercent + dxPct));
+        let nextY = Math.min(150, Math.max(-50, initial.yPercent + dyPct));
+
+        let hitX = false;
+        let hitY = false;
+        if (!ev.altKey) {
+          if (Math.abs(nextX - 50) <= 2.4) {
+            nextX = 50;
+            hitX = true;
+          }
+          if (Math.abs(nextY - 50) <= 2.4) {
+            nextY = 50;
+            hitY = true;
+          }
+        }
+        setSnapCenterX(hitX);
+        setSnapCenterY(hitY);
+
+        latest = {
+          clipId: clip.id,
+          xPercent: Math.round(nextX * 10) / 10,
+          yPercent: Math.round(nextY * 10) / 10,
+          scale: initial.scale,
+          rotationDeg: initial.rotationDeg,
+        };
+        setLiveTransform(latest);
+      } else if (mode === "scale") {
+        const curDist = Math.max(
+          8,
+          Math.hypot(ev.clientX - elemCenterX, ev.clientY - elemCenterY)
+        );
+        const ratio = curDist / startDist;
+        const nextScale = Math.min(
+          3.5,
+          Math.max(0.15, Math.round(initial.scale * ratio * 100) / 100)
+        );
+        latest = {
+          clipId: clip.id,
+          xPercent: initial.xPercent,
+          yPercent: initial.yPercent,
+          scale: nextScale,
+          rotationDeg: initial.rotationDeg,
+        };
+        setLiveTransform(latest);
+      } else {
+        const rad = Math.atan2(
+          ev.clientY - elemCenterY,
+          ev.clientX - elemCenterX
+        );
+        let deg = Math.round((rad * 180) / Math.PI + 90);
+        if (deg > 180) deg -= 360;
+        if (deg < -180) deg += 360;
+        if (!ev.altKey) {
+          for (const snapAngle of [0, 90, -90, 180, -180]) {
+            if (Math.abs(deg - snapAngle) <= 4) {
+              deg = snapAngle;
+              break;
+            }
+          }
+        }
+        latest = {
+          clipId: clip.id,
+          xPercent: initial.xPercent,
+          yPercent: initial.yPercent,
+          scale: initial.scale,
+          rotationDeg: deg,
+        };
+        setLiveTransform(latest);
+      }
+    };
+
+    const onUp = () => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
+      setLiveTransform(null);
+      setSnapCenterX(false);
+      setSnapCenterY(false);
+
+      if (
+        latest.xPercent !== initial.xPercent ||
+        latest.yPercent !== initial.yPercent ||
+        latest.scale !== initial.scale ||
+        latest.rotationDeg !== initial.rotationDeg
+      ) {
+        onTransformClip(clip.id, {
+          xPercent: latest.xPercent,
+          yPercent: latest.yPercent,
+          scale: latest.scale,
+          rotationDeg: latest.rotationDeg,
+        });
+      }
+    };
+
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
+  };
+
+  const renderSelectionChrome = (clip: StudioClip, compactHandles = false) => {
+    const cornerSize = compactHandles ? "w-2.5 h-2.5" : "w-3 h-3";
+    return (
+      <>
+        <div
+          onPointerDown={(e) => startStageTransform(e, clip, "scale")}
+          className={`absolute -top-1.5 -left-1.5 ${cornerSize} bg-[#f0dbff] border border-[#1b082d] rounded-[2px] cursor-nwse-resize z-30`}
+        />
+        <div
+          onPointerDown={(e) => startStageTransform(e, clip, "scale")}
+          className={`absolute -top-1.5 -right-1.5 ${cornerSize} bg-[#f0dbff] border border-[#1b082d] rounded-[2px] cursor-nesw-resize z-30`}
+        />
+        <div
+          onPointerDown={(e) => startStageTransform(e, clip, "scale")}
+          className={`absolute -bottom-1.5 -left-1.5 ${cornerSize} bg-[#f0dbff] border border-[#1b082d] rounded-[2px] cursor-nesw-resize z-30`}
+        />
+        <div
+          onPointerDown={(e) => startStageTransform(e, clip, "scale")}
+          className={`absolute -bottom-1.5 -right-1.5 ${cornerSize} bg-[#f0dbff] border border-[#1b082d] rounded-[2px] cursor-nwse-resize z-30`}
+        />
+        {/* Rotation stem handle */}
+        <div
+          title="Girar elemento"
+          onPointerDown={(e) => startStageTransform(e, clip, "rotate")}
+          className="absolute -top-6 left-1/2 -translate-x-1/2 flex flex-col items-center cursor-grab active:cursor-grabbing z-30"
+        >
+          <span className="w-3 h-3 rounded-full bg-[#d7bdec] border border-[#1b082d] shadow flex items-center justify-center">
+            <span className="w-1 h-1 rounded-full bg-[#1b082d]" />
+          </span>
+          <span className="w-0.5 h-2.5 bg-[#d7bdec]" />
+        </div>
+      </>
+    );
+  };
+
   const aspectBoxClass =
     composition.meta.aspectRatio === "16:9"
       ? "aspect-video w-full max-w-[540px]"
       : composition.meta.aspectRatio === "1:1"
-        ? "aspect-square h-[320px] sm:h-[360px]"
-        : "aspect-[9/16] h-[340px] sm:h-[380px]";
+        ? "aspect-square h-[300px] sm:h-[340px]"
+        : "aspect-[9/16] h-[320px] sm:h-[360px]";
 
   return (
     <div className="flex-1 min-h-0 flex flex-col bg-[#07050c] overflow-hidden">
       {viewMode === "code" ? (
-        <div className="flex-1 min-h-0 flex flex-col p-4 gap-3 overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1d1a23] border border-[#4a454d] rounded-[8px] px-4 py-2">
+        <div className="flex-1 min-h-0 flex flex-col p-3 gap-2.5 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1d1a23] border border-[#4a454d] rounded-[8px] px-3 py-1.5">
             <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[18px] text-[#d7bdec]">
+              <span className="material-symbols-outlined text-[16px] text-[#d7bdec]">
                 code
               </span>
               <span className="stitch-headline-sm text-[#e7e0ec] uppercase">
@@ -174,14 +417,14 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                   setCodeDirty(false);
                   setCodeError(null);
                 }}
-                className="px-3 py-1 rounded-[6px] bg-[#211e27] border border-[#4a454d] text-[#ccc4ce] hover:text-[#e7e0ec] stitch-data-mono text-[12px] cursor-pointer"
+                className="px-2.5 py-1 rounded-[5px] bg-[#211e27] border border-[#4a454d] text-[#ccc4ce] hover:text-[#e7e0ec] stitch-data-mono cursor-pointer"
               >
                 Restaurar
               </button>
               <button
                 type="button"
                 onClick={handleApplyCode}
-                className="px-4 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase shadow-[2px_2px_0px_#07050c] hover:brightness-110 cursor-pointer"
+                className="px-3 py-1 rounded-[5px] bg-[#d7bdec] text-[#3b284e] stitch-headline-sm uppercase shadow-[2px_2px_0px_#07050c] hover:brightness-110 cursor-pointer"
               >
                 Aplicar código
               </button>
@@ -189,7 +432,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
           </div>
 
           {codeError && (
-            <div className="px-3 py-2 rounded-[6px] bg-[#93000a]/30 border border-[#ffb4ab]/50 text-[#ffb4ab] stitch-data-mono text-[12px]">
+            <div className="px-3 py-1.5 rounded-[6px] bg-[#93000a]/30 border border-[#ffb4ab]/50 text-[#ffb4ab] stitch-data-mono">
               {codeError}
             </div>
           )}
@@ -201,41 +444,148 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               setCodeDirty(true);
             }}
             spellCheck={false}
-            className="flex-1 min-h-0 w-full bg-[#100d15] text-[#e7e0ec] stitch-data-mono text-[12px] leading-relaxed p-4 rounded-[8px] border border-[#4a454d] focus:border-[#d7bdec] outline-none resize-none"
+            className="flex-1 min-h-0 w-full bg-[#100d15] text-[#e7e0ec] stitch-data-mono leading-relaxed p-3 rounded-[8px] border border-[#4a454d] focus:border-[#d7bdec] outline-none resize-none"
           />
         </div>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center p-4 gap-3 overflow-hidden relative">
-          {/* Aspect Ratio Stage */}
+        <div
+          onClick={() => onSelectClip(null)}
+          className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 gap-2 overflow-hidden relative"
+        >
+          {/* Floating Canvas Quick Transform Bar when an element is selected */}
+          {selectedStageClip && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1d1a23] border border-[#d7bdec]/45 shadow-lg z-20 flex-wrap justify-center"
+            >
+              <span className="stitch-label-micro uppercase text-[#d7bdec] max-w-[120px] truncate">
+                {selectedStageClip.label}
+              </span>
+              <span className="stitch-label-micro text-[#9c8bb8]">
+                {Math.round((getEffectiveTransform(selectedStageClip).scale ?? 1) * 100)}% ·{" "}
+                {getEffectiveTransform(selectedStageClip).rotationDeg}°
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  onTransformClip(selectedStageClip.id, {
+                    xPercent: 50,
+                    yPercent: 50,
+                  })
+                }
+                className="px-1.5 py-0.5 rounded bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] stitch-label-micro text-[#e7e0ec] cursor-pointer"
+              >
+                Centrar
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onTransformClip(selectedStageClip.id, {
+                    xPercent: 50,
+                    yPercent:
+                      selectedStageClip.trackId === "T1"
+                        ? 76
+                        : selectedStageClip.trackId === "O1"
+                          ? 72
+                          : 50,
+                    scale: 1,
+                    rotationDeg: 0,
+                    opacity: 1,
+                  })
+                }
+                className="px-1.5 py-0.5 rounded bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] stitch-label-micro text-[#ccc4ce] cursor-pointer"
+              >
+                Reset
+              </button>
+              {onDuplicateClip && (
+                <button
+                  type="button"
+                  onClick={() => onDuplicateClip(selectedStageClip.id)}
+                  className="px-1.5 py-0.5 rounded bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] stitch-label-micro text-[#d2c1d6] cursor-pointer"
+                >
+                  Duplicar
+                </button>
+              )}
+              {onDeleteClip && (
+                <button
+                  type="button"
+                  onClick={() => onDeleteClip(selectedStageClip.id)}
+                  className="px-1.5 py-0.5 rounded bg-[#93000a]/30 hover:bg-[#93000a]/50 border border-[#ffb4ab]/40 stitch-label-micro text-[#ffb4ab] cursor-pointer"
+                >
+                  Borrar
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Aspect Ratio Interactive Canvas Stage */}
           <div
+            data-studio-stage="true"
+            onClick={(e) => {
+              e.stopPropagation();
+              onSelectClip(activeBaseClip?.id ?? null);
+            }}
             className={`${aspectBoxClass} relative rounded-[10px] bg-[#100d15] border border-[#4a454d] shadow-[0_0_40px_rgba(27,8,45,0.45)] overflow-hidden flex items-center justify-center`}
           >
+            {/* Base Clip V1 (Movable / Scalable / Rotatable on Stage) */}
             {activeBaseClip && activeBaseClip.assetId ? (
-              activeBaseClip.kind === "video" ? (
-                <video
-                  ref={videoRef}
-                  key={activeBaseClip.assetId}
-                  src={mediaSrc(activeBaseClip.assetId)}
-                  playsInline
-                  muted={v1Track?.muted || activeBaseClip.volume === 0}
-                  style={{ filter: getCssFilterForClip(activeBaseClip) }}
-                  className="w-full h-full object-cover"
-                />
-              ) : (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
-                  src={mediaSrc(activeBaseClip.assetId, "lg")}
-                  alt={activeBaseClip.label}
-                  style={{ filter: getCssFilterForClip(activeBaseClip) }}
-                  className="w-full h-full object-cover"
-                />
-              )
+              (() => {
+                const tr = getEffectiveTransform(activeBaseClip);
+                const isSelected = selectedClipId === activeBaseClip.id;
+                const opacity = activeBaseClip.opacity ?? 1;
+                return (
+                  <div
+                    onPointerDown={(e) =>
+                      startStageTransform(e, activeBaseClip, "move")
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelectClip(activeBaseClip.id);
+                    }}
+                    style={{
+                      left: `${tr.xPercent}%`,
+                      top: `${tr.yPercent}%`,
+                      transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
+                      opacity,
+                    }}
+                    className={`absolute w-full h-full cursor-move ${
+                      isSelected ? "ring-2 ring-inset ring-[#d7bdec]/80" : ""
+                    }`}
+                  >
+                    {activeBaseClip.kind === "video" ? (
+                      <video
+                        ref={videoRef}
+                        key={activeBaseClip.assetId}
+                        src={mediaSrc(activeBaseClip.assetId)}
+                        playsInline
+                        muted={v1Track?.muted || activeBaseClip.volume === 0}
+                        style={{ filter: getCssFilterForClip(activeBaseClip) }}
+                        className="w-full h-full object-cover pointer-events-none"
+                      />
+                    ) : (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        src={mediaSrc(activeBaseClip.assetId, "lg")}
+                        alt={activeBaseClip.label}
+                        draggable={false}
+                        style={{ filter: getCssFilterForClip(activeBaseClip) }}
+                        className="w-full h-full object-cover pointer-events-none"
+                      />
+                    )}
+                    {isSelected && (
+                      <div className="absolute inset-2 pointer-events-auto border border-dashed border-[#d7bdec]/70">
+                        {renderSelectionChrome(activeBaseClip, true)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })()
             ) : (
               <div className="flex flex-col items-center gap-2 text-center px-4">
-                <span className="material-symbols-outlined text-[34px] text-[#d2c1d6]/60">
+                <span className="material-symbols-outlined text-[32px] text-[#d2c1d6]/60">
                   movie
                 </span>
-                <span className="stitch-data-mono text-[12px] text-[#ccc4ce]">
+                <span className="stitch-data-mono text-[#ccc4ce]">
                   {v1Track?.clips.length
                     ? "Playhead fuera de clips en V1"
                     : "Añade fotos o vídeos desde Medios →"}
@@ -243,19 +593,43 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               </div>
             )}
 
-            {/* Overlay Image Layers (O1) */}
-            {activeOverlays.map((ov) =>
-              ov.assetId ? (
-                // eslint-disable-next-line @next/next/no-img-element
-                <img
+            {/* Overlay Image Layers (O1) — Draggable / Scalable / Rotatable */}
+            {activeOverlays.map((ov) => {
+              if (!ov.assetId) return null;
+              const tr = getEffectiveTransform(ov);
+              const isSelected = selectedClipId === ov.id;
+              return (
+                <div
                   key={ov.id}
-                  src={mediaSrc(ov.assetId, "lg")}
-                  alt={ov.label}
-                  style={{ filter: getCssFilterForClip(ov) }}
-                  className="absolute bottom-20 right-4 w-24 h-24 object-cover rounded-[6px] border border-[#d7bdec]/50 shadow-lg pointer-events-none"
-                />
-              ) : null
-            )}
+                  onPointerDown={(e) => startStageTransform(e, ov, "move")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectClip(ov.id);
+                  }}
+                  style={{
+                    left: `${tr.xPercent}%`,
+                    top: `${tr.yPercent}%`,
+                    transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
+                    opacity: ov.opacity ?? 1,
+                  }}
+                  className={`absolute w-24 h-24 cursor-move z-10 ${
+                    isSelected
+                      ? "ring-2 ring-[#f0dbff] shadow-[0_0_16px_rgba(215,189,236,0.45)]"
+                      : ""
+                  }`}
+                >
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={mediaSrc(ov.assetId, "lg")}
+                    alt={ov.label}
+                    draggable={false}
+                    style={{ filter: getCssFilterForClip(ov) }}
+                    className="w-full h-full object-cover rounded-[6px] border border-[#d7bdec]/50 shadow-lg pointer-events-none"
+                  />
+                  {isSelected && renderSelectionChrome(ov)}
+                </div>
+              );
+            })}
 
             {/* Watermark if configured */}
             {watermarkAssetId && (
@@ -263,41 +637,103 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               <img
                 src={mediaSrc(watermarkAssetId, "lg")}
                 alt="Watermark"
-                className="absolute top-3 right-3 w-10 h-10 object-contain opacity-75 pointer-events-none"
+                className="absolute top-3 right-3 w-10 h-10 object-contain opacity-75 pointer-events-none z-10"
               />
             )}
 
-            {/* Subtitle / Text Overlays (T1) */}
-            {activeTexts.map((txt) => (
-              <div
-                key={txt.id}
-                style={{
-                  top: `${txt.yPercent ?? 76}%`,
-                  transform: "translate(-50%, -50%)",
-                  backgroundColor: txt.textBg || "#1b082d",
-                  color: txt.textColor || "#d7bdec",
-                  fontFamily: composition.brandStyle.fontFamily,
-                }}
-                className="absolute left-1/2 max-w-[88%] px-3 py-1.5 rounded-[6px] border border-[#d7bdec]/40 shadow-[2px_2px_0px_#07050c] text-center font-bold text-sm leading-snug pointer-events-none"
-              >
-                {txt.textContent || txt.label}
-              </div>
-            ))}
+            {/* Subtitle / Text Overlays (T1) — Draggable / Scalable / Rotatable / Double-click Inline Edit */}
+            {activeTexts.map((txt) => {
+              const tr = getEffectiveTransform(txt);
+              const isSelected = selectedClipId === txt.id;
+              const isEditing = editingTextId === txt.id;
 
-            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[4px] bg-[#07050c]/80 border border-[#4a454d] stitch-data-mono text-[10px] text-[#d2c1d6]">
+              return (
+                <div
+                  key={txt.id}
+                  onPointerDown={(e) => startStageTransform(e, txt, "move")}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectClip(txt.id);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setEditingTextId(txt.id);
+                    setInlineTextDraft(txt.textContent || txt.label);
+                  }}
+                  style={{
+                    left: `${tr.xPercent}%`,
+                    top: `${tr.yPercent}%`,
+                    transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
+                    backgroundColor: txt.textBg || "#1b082d",
+                    color: txt.textColor || "#d7bdec",
+                    fontFamily: composition.brandStyle.fontFamily,
+                    opacity: txt.opacity ?? 1,
+                  }}
+                  title="Arrastra para mover · Doble clic para editar texto"
+                  className={`absolute max-w-[88%] px-3 py-1.5 rounded-[6px] border shadow-[2px_2px_0px_#07050c] text-center font-bold text-sm leading-snug cursor-move z-20 ${
+                    isSelected
+                      ? "border-[#f0dbff] ring-2 ring-[#d7bdec]"
+                      : "border-[#d7bdec]/40"
+                  }`}
+                >
+                  {isEditing ? (
+                    <input
+                      autoFocus
+                      type="text"
+                      value={inlineTextDraft}
+                      onChange={(e) => setInlineTextDraft(e.target.value)}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          setEditingTextId(null);
+                          if (inlineTextDraft.trim()) {
+                            onUpdateTextContent(txt.id, inlineTextDraft);
+                          }
+                        } else if (e.key === "Escape") {
+                          setEditingTextId(null);
+                        }
+                      }}
+                      onBlur={() => {
+                        setEditingTextId(null);
+                        if (inlineTextDraft.trim()) {
+                          onUpdateTextContent(txt.id, inlineTextDraft);
+                        }
+                      }}
+                      className="bg-[#07050c]/80 text-white px-2 py-0.5 rounded border border-[#d7bdec] outline-none text-center min-w-[120px]"
+                    />
+                  ) : (
+                    <span>{txt.textContent || txt.label}</span>
+                  )}
+                  {isSelected && !isEditing && renderSelectionChrome(txt, true)}
+                </div>
+              );
+            })}
+
+            {/* Magnetic Center Alignment Guides */}
+            {snapCenterX && (
+              <div className="absolute inset-y-0 left-1/2 w-px bg-[#f0dbff]/80 shadow-[0_0_6px_#d7bdec] pointer-events-none z-30" />
+            )}
+            {snapCenterY && (
+              <div className="absolute inset-x-0 top-1/2 h-px bg-[#f0dbff]/80 shadow-[0_0_6px_#d7bdec] pointer-events-none z-30" />
+            )}
+
+            <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-[4px] bg-[#07050c]/80 border border-[#4a454d] stitch-data-mono text-[10px] text-[#d2c1d6] pointer-events-none z-20">
               {composition.meta.aspectRatio} · {composition.meta.fps}FPS
             </span>
           </div>
 
           {/* Transport Bar */}
-          <div className="flex items-center gap-3 px-4 py-2 rounded-[8px] bg-[#1d1a23] border border-[#4a454d] shadow-[2px_2px_0px_#040208]">
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center gap-2.5 px-3 py-1.5 rounded-[8px] bg-[#1d1a23] border border-[#4a454d] shadow-[2px_2px_0px_#040208]"
+          >
             <button
               type="button"
               onClick={() => onSeek(0)}
               title="Ir al inicio"
-              className="p-1.5 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] text-[#ccc4ce] hover:text-[#e7e0ec] cursor-pointer"
+              className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] text-[#ccc4ce] hover:text-[#e7e0ec] cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[18px]">
+              <span className="material-symbols-outlined text-[16px]">
                 skip_previous
               </span>
             </button>
@@ -305,9 +741,9 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               type="button"
               onClick={() => onSeek(Math.max(0, currentTime - 0.5))}
               title="-0.5s"
-              className="p-1.5 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] text-[#ccc4ce] hover:text-[#e7e0ec] cursor-pointer"
+              className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] text-[#ccc4ce] hover:text-[#e7e0ec] cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[18px]">
+              <span className="material-symbols-outlined text-[16px]">
                 fast_rewind
               </span>
             </button>
@@ -316,9 +752,9 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               type="button"
               onClick={onTogglePlay}
               aria-label={isPlaying ? "Pausar" : "Reproducir"}
-              className="w-9 h-9 rounded-[6px] bg-[#d7bdec] text-[#3b284e] hover:brightness-110 flex items-center justify-center shadow-[2px_2px_0px_#07050c] cursor-pointer"
+              className="w-8 h-8 rounded-[6px] bg-[#d7bdec] text-[#3b284e] hover:brightness-110 flex items-center justify-center shadow-[2px_2px_0px_#07050c] cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[22px] ms-fill">
+              <span className="material-symbols-outlined text-[20px] ms-fill">
                 {isPlaying ? "pause" : "play_arrow"}
               </span>
             </button>
@@ -329,14 +765,14 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 onSeek(Math.min(totalDuration, currentTime + 0.5))
               }
               title="+0.5s"
-              className="p-1.5 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] text-[#ccc4ce] hover:text-[#e7e0ec] cursor-pointer"
+              className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] text-[#ccc4ce] hover:text-[#e7e0ec] cursor-pointer"
             >
-              <span className="material-symbols-outlined text-[18px]">
+              <span className="material-symbols-outlined text-[16px]">
                 fast_forward
               </span>
             </button>
 
-            <span className="stitch-data-mono text-[12px] text-[#e7e0ec] px-2 tabular-nums">
+            <span className="stitch-data-mono text-[#e7e0ec] px-1.5 tabular-nums">
               {formatTimecode(currentTime)}{" "}
               <span className="text-[#9c8bb8]">
                 / {formatTimecode(totalDuration)}

@@ -2,9 +2,14 @@ import { NextRequest, NextResponse, connection } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { resolveStudioAccess } from "@/lib/studio/studioAccess";
-import { serializeBlock } from "@/lib/clients/contentService";
+import {
+  purgeExpiredTrashedAssets,
+  serializeAsset,
+  serializeBlock,
+} from "@/lib/clients/contentService";
 import {
   createDefaultComposition,
+  normalizeStudioComposition,
   studioCompositionSchema,
   type StudioBrandboardDto,
 } from "@/lib/studio/compositionTypes";
@@ -74,8 +79,27 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
     const access = await resolveStudioAccess(req, block.clientId, "READ");
 
+    let refreshedBlock = block;
+    try {
+      const purged = await purgeExpiredTrashedAssets(block.clientId, block.id);
+      if (purged > 0) {
+        const reloaded = await prisma.contentBlock.findUnique({
+          where: { id: blockId },
+          include: {
+            client: { select: { id: true, name: true, businessType: true } },
+            folders: { orderBy: [{ name: "asc" }, { createdAt: "asc" }] },
+            assets: { orderBy: { createdAt: "desc" } },
+            _count: { select: { assets: true, deliverables: true } },
+          },
+        });
+        if (reloaded) refreshedBlock = reloaded;
+      }
+    } catch {
+      // ignore non-fatal purge check
+    }
+
     const dbBrandboard = await prisma.clientBrandboard.findUnique({
-      where: { clientId: block.clientId },
+      where: { clientId: refreshedBlock.clientId },
     });
     const brandboard: StudioBrandboardDto = dbBrandboard
       ? {
@@ -91,9 +115,12 @@ export async function GET(req: NextRequest, context: RouteContext) {
           watermarkAssetId: dbBrandboard.watermarkAssetId,
           stylePrompt: dbBrandboard.stylePrompt,
         }
-      : defaultBrandboardForClient(block.clientId);
+      : defaultBrandboardForClient(refreshedBlock.clientId);
 
-    const serializedBlock = serializeBlock(block);
+    const serializedBlock = serializeBlock(refreshedBlock);
+    const trashedAssets = refreshedBlock.assets
+      .filter((a) => Boolean(a.trashedAt))
+      .map(serializeAsset);
 
     let project = await prisma.videoProject.findFirst({
       where: { contentBlockId: block.id, clientId: block.clientId },
@@ -119,17 +146,19 @@ export async function GET(req: NextRequest, context: RouteContext) {
       });
     }
 
-    let parsedComposition = createDefaultComposition(
-      project.title,
-      serializedBlock.assets,
-      brandboard
+    let parsedComposition = normalizeStudioComposition(
+      createDefaultComposition(
+        project.title,
+        serializedBlock.assets,
+        brandboard
+      )
     );
     try {
       const candidate = studioCompositionSchema.safeParse(
         JSON.parse(project.compositionJson)
       );
       if (candidate.success) {
-        parsedComposition = candidate.data;
+        parsedComposition = normalizeStudioComposition(candidate.data);
       }
     } catch {
       // fallback to default composition
@@ -160,6 +189,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
         composition: parsedComposition,
         brandboard,
         exportedAssets,
+        trashedAssets,
         ffmpegAvailable,
       },
     });
