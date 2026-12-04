@@ -367,55 +367,175 @@ interface StudioAiCopilotProps {
   shareToken?: string | null;
   composition: StudioComposition;
   folders: ContentFolder[];
+  assets?: ContentAsset[];
   canUndo: boolean;
   onUndo: () => void;
   onAiCompositionApplied: (
     nextComp: StudioComposition,
     affectedClipIds: string[]
   ) => void;
+  onFocusClip?: (clipId: string) => void;
   onBrandboardUpdated?: (nextBrandboard: StudioBrandboardDto) => void;
   onMediaLibraryUpdated?: (nextState: MediaStatePayload) => void;
   onTrashAssets: (assetIds: string[]) => Promise<void>;
   onMoveAssets: (assetIds: string[], folderId: string | null) => Promise<void>;
 }
 
-const QUICK_PROMPTS = [
+interface CopilotActionItem {
+  cmd: string;
+  label: string;
+  description: string;
+  icon: string;
+  accent: "cyan" | "purple" | "neutral";
+  action?: "clean";
+  prompt?: string;
+}
+
+const COPILOT_ACTIONS: CopilotActionItem[] = [
   {
+    cmd: "/grill",
     label: "Director IA (Grill-me)",
+    description: "Diseña el guión S1 escena a escena con tomas reales",
+    icon: "movie_edit",
+    accent: "cyan",
     prompt:
       "Activa el modo Director IA (/grill-me): primero investiga tendencias en internet para este cliente/concepto con research_viral_trends, inspecciona el catálogo visual real de Raíz del bloque y los rasgos activos de mis vídeos de referencia, y propón la escena 1 basada en archivos reales para validarla hacia S1.",
   },
   {
+    cmd: "/indexar",
     label: "Indexar Medios",
+    description: "Analiza visualmente tomas nuevas de Raíz del bloque",
+    icon: "image_search",
+    accent: "cyan",
     prompt:
       "Ejecuta index_root_media para analizar visualmente hasta 16 archivos nuevos de Raíz del bloque y dime qué tomas reales tenemos disponibles.",
   },
   {
+    cmd: "/tendencias",
     label: "Tendencias",
+    description: "Busca formatos y hooks virales actuales",
+    icon: "trending_up",
+    accent: "cyan",
     prompt:
       "Investiga con research_viral_trends qué formatos, ganchos y ritmo del algoritmo están funcionando hoy para el concepto de este cliente.",
   },
   {
+    cmd: "/limpiar",
+    label: "Limpiar ráfagas",
+    description: "Conserva Top 3 fotos por escena y sugiere descartes",
+    icon: "cleaning_services",
+    accent: "purple",
+    action: "clean",
+  },
+  {
+    cmd: "/montaje",
     label: "Montaje 15s",
+    description: "Arma un montaje dinámico automático de 15 segundos",
+    icon: "auto_fix_high",
+    accent: "neutral",
     prompt:
       "Crea un montaje dinámico de 15 segundos usando los archivos de la carpeta.",
   },
   {
+    cmd: "/subtitulos",
     label: "Añadir subtítulos",
+    description: "Inserta título gancho inicial y CTA final en T1",
+    icon: "subtitles",
+    accent: "neutral",
     prompt:
       "Añade un título llamativo al principio del vídeo y un subtítulo de llamada a la acción al final.",
   },
   {
+    cmd: "/branding",
     label: "Aplicar Brandboard",
+    description: "Sincroniza tipografías, colores y look de marca",
+    icon: "palette",
+    accent: "neutral",
     prompt:
       "Aplica el estilo visual del Brandboard del cliente a todos los clips y textos.",
   },
   {
+    cmd: "/look",
     label: "Look Dark-Fantasy",
+    description: "Aplica filtro Dark-Fantasy y fade inicial al montaje",
+    icon: "contrast",
+    accent: "neutral",
     prompt:
       "Aplica el filtro dark-fantasy y transición fade inicial al montaje.",
   },
 ];
+
+function renderInlineMarkdown(line: string): React.ReactNode[] {
+  const parts = line.split(/(`[^`]+`|\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code
+          key={idx}
+          className="px-1 py-0.5 rounded-[4px] bg-[#100d15] border border-[#4a454d]/80 font-mono text-[11px] text-[#d7bdec]"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <React.Fragment key={idx}>{part}</React.Fragment>;
+  });
+}
+
+function RichMessageText({ text }: { text: string }) {
+  const lines = text.split(/\r?\n/);
+  const blocks: Array<
+    | { kind: "list"; items: string[] }
+    | { kind: "line"; value: string }
+  > = [];
+
+  for (const rawLine of lines) {
+    const bulletMatch = rawLine.match(/^\s*[-*]\s+(.+)$/);
+    if (bulletMatch) {
+      const prev = blocks[blocks.length - 1];
+      if (prev && prev.kind === "list") {
+        prev.items.push(bulletMatch[1]);
+      } else {
+        blocks.push({ kind: "list", items: [bulletMatch[1]] });
+      }
+    } else {
+      blocks.push({ kind: "line", value: rawLine });
+    }
+  }
+
+  return (
+    <div className="stitch-body-sm text-[#e7e0ec] space-y-1 leading-relaxed break-words">
+      {blocks.map((block, idx) => {
+        if (block.kind === "list") {
+          return (
+            <ul key={idx} className="list-disc pl-4 space-y-0.5 my-0.5">
+              {block.items.map((item, j) => (
+                <li key={j} className="leading-relaxed">
+                  {renderInlineMarkdown(item)}
+                </li>
+              ))}
+            </ul>
+          );
+        }
+        if (!block.value.trim()) {
+          return <div key={idx} className="h-1" />;
+        }
+        return (
+          <p key={idx} className="leading-relaxed">
+            {renderInlineMarkdown(block.value)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   blockId,
@@ -423,9 +543,11 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   shareToken = null,
   composition,
   folders,
+  assets = [],
   canUndo,
   onUndo,
   onAiCompositionApplied,
+  onFocusClip,
   onBrandboardUpdated,
   onMediaLibraryUpdated,
   onTrashAssets,
@@ -448,6 +570,12 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [showCleanPopup, setShowCleanPopup] = useState(false);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const [slashActiveIndex, setSlashActiveIndex] = useState(0);
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const [attachedAssets, setAttachedAssets] = useState<ContentAsset[]>([]);
+  const [composerDragOver, setComposerDragOver] = useState(false);
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [confirmingMsgId, setConfirmingMsgId] = useState<string | null>(null);
   const [busyCardMsgId, setBusyCardMsgId] = useState<string | null>(null);
   const [moveFolderByMsg, setMoveFolderByMsg] = useState<Record<string, string>>(
@@ -464,6 +592,57 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   const refFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const msgSeqRef = useRef(0);
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const messagesContentRef = useRef<HTMLDivElement | null>(null);
+  const isNearBottomRef = useRef(true);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const abortedByUserRef = useRef(false);
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const scrollToBottom = (behavior: ScrollBehavior = "auto") => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    isNearBottomRef.current = true;
+    setShowScrollDown(false);
+    el.scrollTo({ top: el.scrollHeight, behavior });
+  };
+
+  useEffect(() => {
+    if (!isNearBottomRef.current) return;
+    const el = scrollContainerRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, loading]);
+
+  useEffect(() => {
+    const contentEl = messagesContentRef.current;
+    if (!contentEl || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      if (!isNearBottomRef.current) return;
+      const el = scrollContainerRef.current;
+      if (el) {
+        el.scrollTop = el.scrollHeight;
+      }
+    });
+    observer.observe(contentEl);
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (!showActionsMenu) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (
+        actionsMenuRef.current &&
+        !actionsMenuRef.current.contains(e.target as Node)
+      ) {
+        setShowActionsMenu(false);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    return () => document.removeEventListener("mousedown", onMouseDown);
+  }, [showActionsMenu]);
 
   const studioQuery = shareToken
     ? `?shareToken=${encodeURIComponent(shareToken)}`
@@ -540,6 +719,9 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     setConfirmingMsgId(null);
     setRenamingThread(false);
     setConfirmClearThread(false);
+    isNearBottomRef.current = true;
+    setShowScrollDown(false);
+    requestAnimationFrame(() => scrollToBottom("auto"));
   };
 
   const handleClearCurrentThread = async () => {
@@ -562,6 +744,9 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
         setMessages(mapThreadMessages(json.data));
         setConfirmingMsgId(null);
         setConfirmClearThread(false);
+        isNearBottomRef.current = true;
+        setShowScrollDown(false);
+        requestAnimationFrame(() => scrollToBottom("auto"));
       }
     } finally {
       setClearingThread(false);
@@ -884,9 +1069,19 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     const nextHistory = [...messages, userMsg];
     setMessages(nextHistory);
     setInput("");
+    setSlashActiveIndex(0);
+    setShowActionsMenu(false);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+    isNearBottomRef.current = true;
+    setShowScrollDown(false);
+    requestAnimationFrame(() => scrollToBottom("smooth"));
     setLoading(true);
 
     const controller = new AbortController();
+    activeAbortRef.current = controller;
+    abortedByUserRef.current = false;
     const timeoutId = setTimeout(() => controller.abort(), 55_000);
 
     try {
@@ -1025,22 +1220,98 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
         });
       }
     } catch (err) {
-      const isTimeout = err instanceof DOMException && err.name === "AbortError";
+      const isAbort = err instanceof DOMException && err.name === "AbortError";
+      const wasManualStop = isAbort && abortedByUserRef.current;
       setMessages((prev) => [
         ...prev,
         {
           id: nextMsgId("err"),
           role: "assistant",
-          text: isTimeout
-            ? "La consulta superó el tiempo límite (55 s). Reintenta o prueba una instrucción más corta."
-            : "Error de red al contactar con el Copiloto IA.",
+          text: wasManualStop
+            ? "Generación detenida por el usuario."
+            : isAbort
+              ? "La consulta superó el tiempo límite (55 s). Reintenta o prueba una instrucción más corta."
+              : "Error de red al contactar con el Copiloto IA.",
         },
       ]);
     } finally {
       clearTimeout(timeoutId);
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
+      abortedByUserRef.current = false;
       setLoading(false);
     }
   };
+
+  const handleStopGeneration = () => {
+    if (!loading || !activeAbortRef.current) return;
+    abortedByUserRef.current = true;
+    activeAbortRef.current.abort();
+  };
+
+  const handleCopyMessage = async (msgId: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedMsgId(msgId);
+      setTimeout(() => {
+        setCopiedMsgId((cur) => (cur === msgId ? null : cur));
+      }, 1500);
+    } catch {
+      // clipboard unavailable
+    }
+  };
+
+  const handleRunAction = (item: CopilotActionItem) => {
+    setShowActionsMenu(false);
+    setInput("");
+    setSlashActiveIndex(0);
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+    }
+    if (item.action === "clean") {
+      setShowCleanPopup(true);
+      return;
+    }
+    if (item.prompt) {
+      void sendPrompt(item.prompt);
+    }
+  };
+
+  const handleComposerSubmit = () => {
+    if (loading) return;
+    const clean = input.trim();
+    if (!clean && attachedAssets.length === 0) return;
+
+    if (attachedAssets.length > 0) {
+      const base = clean || "Analiza y usa estos archivos adjuntos:";
+      const attachmentText = attachedAssets
+        .map((a) => `@${a.fileName} (assetId:${a.id})`)
+        .join(", ");
+      setAttachedAssets([]);
+      void sendPrompt(`${base}\n[Adjuntos: ${attachmentText}]`);
+      return;
+    }
+
+    void sendPrompt(clean);
+  };
+
+  const isSlashMode =
+    !loading &&
+    input.startsWith("/") &&
+    !input.includes(" ") &&
+    !input.includes("\n");
+  const slashMatches = isSlashMode
+    ? COPILOT_ACTIONS.filter(
+        (a) =>
+          a.cmd.toLowerCase().includes(input.toLowerCase()) ||
+          a.label.toLowerCase().includes(input.slice(1).toLowerCase())
+      )
+    : [];
+  const safeSlashIndex =
+    slashMatches.length > 0
+      ? Math.min(slashActiveIndex, slashMatches.length - 1)
+      : 0;
 
   const handleApproveGrillScene = async (
     msgId: string,
@@ -1275,40 +1546,6 @@ Ejecuta add_script_block en S1 con estos datos exactos${
         </div>
       )}
 
-      {/* Quick Chips + Limpiar Button */}
-      <div className="px-2.5 py-2 border-b border-[#4a454d]/60 flex flex-wrap gap-1.5 bg-[#15121a] shrink-0">
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => setShowCleanPopup(true)}
-          className="px-2 py-1 rounded-[5px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/55 stitch-data-mono text-[#d7bdec] inline-flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
-          title="Analizar ráfagas repetidas y elegir Top 3 mejores"
-        >
-          <span className="material-symbols-outlined text-[14px]">
-            cleaning_services
-          </span>
-          <span>Limpiar</span>
-        </button>
-
-        {QUICK_PROMPTS.map((qp) => (
-          <button
-            key={qp.label}
-            type="button"
-            disabled={loading}
-            onClick={() => void sendPrompt(qp.prompt)}
-            className={`px-2 py-1 rounded-[5px] border stitch-data-mono transition-colors cursor-pointer disabled:opacity-50 ${
-              qp.label.startsWith("Director IA") ||
-              qp.label === "Tendencias" ||
-              qp.label === "Indexar Medios"
-                ? "bg-[#142029] hover:bg-[#1a2c38] border-[#38bdf8]/45 text-[#7dd3fc]"
-                : "bg-[#211e27] hover:bg-[#1b082d] border-[#4a454d] text-[#d2c1d6] hover:text-[#d7bdec]"
-            }`}
-          >
-            {qp.label}
-          </button>
-        ))}
-      </div>
-
       {/* Collapsible Cerebro de Referencias */}
       <div className="border-b border-[#4a454d]/70 bg-[#14101c] shrink-0">
         <div className="px-2.5 py-1.5 flex items-center justify-between gap-2">
@@ -1457,41 +1694,111 @@ Ejecuta add_script_block en S1 con estos datos exactos${
         )}
       </div>
 
-      {/* Messages + Live Operations Feed */}
-      <div className="flex-1 min-h-0 overflow-y-auto p-2.5 space-y-2.5">
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`rounded-[7px] p-2.5 border space-y-2 ${
-              msg.role === "user"
-                ? "bg-[#1b082d] border-[#4a454d] ml-3"
-                : "bg-[#211e27] border-[#4a454d] mr-1"
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="stitch-label-micro uppercase text-[#d1c5b6]">
-                {msg.role === "user" ? "Tú" : "Chron_0V4 Studio IA"}
-              </span>
-            </div>
-            <p className="stitch-body-sm text-[#e7e0ec] whitespace-pre-wrap leading-relaxed">
-              {msg.text}
-            </p>
+      {/* Messages + Live Operations Feed (Sticky Auto-Scroll Container) */}
+      <div className="relative flex-1 min-h-0 flex flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={(e) => {
+            const el = e.currentTarget;
+            const near =
+              el.scrollHeight - el.scrollTop - el.clientHeight < 96;
+            isNearBottomRef.current = near;
+            setShowScrollDown(!near);
+          }}
+          className="flex-1 min-h-0 overflow-y-auto p-2.5"
+        >
+          <div ref={messagesContentRef} className="space-y-2.5">
+            {messages.map((msg, msgIdx) => {
+              const prevUserMsg =
+                msg.role === "assistant" && msg.id !== "welcome"
+                  ? [...messages.slice(0, msgIdx)]
+                      .reverse()
+                      .find((m) => m.role === "user")
+                  : undefined;
 
-            {msg.operations && msg.operations.length > 0 && (
-              <div className="space-y-1 pt-1 border-t border-[#4a454d]/50">
-                {msg.operations.map((op) => (
-                  <div
-                    key={op.id}
-                    className="flex items-center justify-between gap-2 px-2 py-1 rounded-[5px] bg-[#100d15] border border-[#4a454d]"
-                  >
-                    <span className="flex items-center gap-1.5 stitch-data-mono text-[#d7bdec] min-w-0">
-                      <span className="material-symbols-outlined text-[13px] text-[#d1c5b6] shrink-0">
-                        check_circle
-                      </span>
-                      <span className="truncate">{op.label}</span>
+              return (
+                <div
+                  key={msg.id}
+                  className={`group rounded-[7px] p-2.5 border space-y-2 ${
+                    msg.role === "user"
+                      ? "bg-[#1b082d] border-[#4a454d] ml-3"
+                      : "bg-[#211e27] border-[#4a454d] mr-1"
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="stitch-label-micro uppercase text-[#d1c5b6]">
+                      {msg.role === "user" ? "Tú" : "Chron_0V4 Studio IA"}
                     </span>
+                    <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyMessage(msg.id, msg.text)}
+                        title="Copiar mensaje"
+                        className="p-0.5 rounded bg-[#100d15]/80 border border-[#4a454d]/70 text-[#ccc4ce] hover:text-[#d7bdec] hover:border-[#d7bdec]/60 cursor-pointer"
+                      >
+                        <span className="material-symbols-outlined text-[12px] block">
+                          {copiedMsgId === msg.id ? "check" : "content_copy"}
+                        </span>
+                      </button>
+                      {prevUserMsg && !loading && (
+                        <button
+                          type="button"
+                          onClick={() => void sendPrompt(prevUserMsg.text)}
+                          title="Reintentar esta respuesta"
+                          className="p-0.5 rounded bg-[#100d15]/80 border border-[#4a454d]/70 text-[#ccc4ce] hover:text-[#7dd3fc] hover:border-[#38bdf8]/60 cursor-pointer"
+                        >
+                          <span className="material-symbols-outlined text-[12px] block">
+                            refresh
+                          </span>
+                        </button>
+                      )}
+                    </div>
                   </div>
-                ))}
+
+                  <RichMessageText text={msg.text} />
+
+                  {msg.operations && msg.operations.length > 0 && (
+                    <div className="space-y-1 pt-1 border-t border-[#4a454d]/50">
+                      {msg.operations.map((op) => {
+                        const focusId =
+                          op.clipIds && op.clipIds.length > 0 && onFocusClip
+                            ? op.clipIds[0]
+                            : null;
+                        if (focusId) {
+                          return (
+                            <button
+                              key={op.id}
+                              type="button"
+                              onClick={() => onFocusClip?.(focusId)}
+                              title="Ir al clip en el timeline"
+                              className="w-full flex items-center justify-between gap-2 px-2 py-1 rounded-[5px] bg-[#100d15] border border-[#4a454d] hover:border-[#d7bdec] transition-colors cursor-pointer text-left"
+                            >
+                              <span className="flex items-center gap-1.5 stitch-data-mono text-[#d7bdec] min-w-0">
+                                <span className="material-symbols-outlined text-[13px] text-[#d1c5b6] shrink-0">
+                                  check_circle
+                                </span>
+                                <span className="truncate">{op.label}</span>
+                              </span>
+                              <span className="material-symbols-outlined text-[13px] text-[#7dd3fc] shrink-0">
+                                my_location
+                              </span>
+                            </button>
+                          );
+                        }
+                        return (
+                          <div
+                            key={op.id}
+                            className="flex items-center justify-between gap-2 px-2 py-1 rounded-[5px] bg-[#100d15] border border-[#4a454d]"
+                          >
+                            <span className="flex items-center gap-1.5 stitch-data-mono text-[#d7bdec] min-w-0">
+                              <span className="material-symbols-outlined text-[13px] text-[#d1c5b6] shrink-0">
+                                check_circle
+                              </span>
+                              <span className="truncate">{op.label}</span>
+                            </span>
+                          </div>
+                        );
+                      })}
               </div>
             )}
 
@@ -1717,42 +2024,334 @@ Ejecuta add_script_block en S1 con estos datos exactos${
               />
             )}
           </div>
-        ))}
+              );
+            })}
 
-        {loading && (
-          <div className="rounded-[7px] p-2.5 bg-[#211e27] border border-[#4a454d] flex items-center gap-2 stitch-data-mono text-[#d7bdec]">
-            <span className="material-symbols-outlined text-[15px] animate-spin">
-              autorenew
-            </span>
-            <span>Analizando y editando...</span>
+            {/* Zero-State Quick Actions Grid */}
+            {messages.length <= 1 && !loading && (
+              <div className="pt-1 space-y-1.5">
+                <p className="stitch-label-micro uppercase text-[#9c8bb8] px-0.5">
+                  Acciones rápidas (o escribe <span className="text-[#d7bdec]">/</span>)
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {COPILOT_ACTIONS.map((item) => (
+                    <button
+                      key={item.cmd}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => handleRunAction(item)}
+                      className={`p-2 rounded-[6px] border text-left transition-colors cursor-pointer space-y-0.5 ${
+                        item.accent === "cyan"
+                          ? "bg-[#142029]/80 hover:bg-[#1a2c38] border-[#38bdf8]/40 text-[#7dd3fc]"
+                          : item.accent === "purple"
+                            ? "bg-[#1b082d]/80 hover:bg-[#2c1545] border-[#d7bdec]/45 text-[#d7bdec]"
+                            : "bg-[#1b1822] hover:bg-[#241f30] border-[#4a454d] text-[#d2c1d6]"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="material-symbols-outlined text-[14px] shrink-0">
+                          {item.icon}
+                        </span>
+                        <span className="stitch-data-mono text-[10px] opacity-75">
+                          {item.cmd}
+                        </span>
+                      </div>
+                      <p className="stitch-data-mono text-[11px] font-semibold truncate">
+                        {item.label}
+                      </p>
+                      <p className="stitch-label-micro text-[#9c8bb8] line-clamp-1">
+                        {item.description}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {loading && (
+              <div className="rounded-[7px] p-2.5 bg-[#211e27] border border-[#4a454d] flex items-center gap-2 stitch-data-mono text-[#d7bdec]">
+                <span className="material-symbols-outlined text-[15px] animate-spin">
+                  autorenew
+                </span>
+                <span>Analizando y editando...</span>
+              </div>
+            )}
           </div>
+        </div>
+
+        {/* Floating Scroll-to-Bottom Pill */}
+        {showScrollDown && (
+          <button
+            type="button"
+            onClick={() => scrollToBottom("smooth")}
+            className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 px-2.5 py-1 rounded-full bg-[#1b082d]/95 hover:bg-[#2c1545] border border-[#d7bdec]/70 text-[#d7bdec] stitch-label-micro uppercase shadow-[0_4px_12px_rgba(0,0,0,0.6)] flex items-center gap-1 cursor-pointer backdrop-blur-sm"
+          >
+            <span className="material-symbols-outlined text-[13px]">
+              arrow_downward
+            </span>
+            <span>Ir al final</span>
+          </button>
         )}
       </div>
 
-      {/* Prompt Input */}
+      {/* IDE-Style Composer + Popovers + Drag & Drop Assets */}
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          void sendPrompt(input);
+          handleComposerSubmit();
         }}
-        className="p-2.5 bg-[#1d1a23] border-t border-[#4a454d] flex items-center gap-1.5 shrink-0"
+        onDragOver={(e) => {
+          if (
+            Array.from(e.dataTransfer.types).includes("text/chron0v4-asset")
+          ) {
+            e.preventDefault();
+            e.dataTransfer.dropEffect = "copy";
+            if (!composerDragOver) setComposerDragOver(true);
+          }
+        }}
+        onDragLeave={() => {
+          if (composerDragOver) setComposerDragOver(false);
+        }}
+        onDrop={(e) => {
+          setComposerDragOver(false);
+          const assetId = e.dataTransfer.getData("text/chron0v4-asset");
+          if (!assetId) return;
+          e.preventDefault();
+          const found = assets.find((a) => a.id === assetId);
+          if (!found) return;
+          setAttachedAssets((prev) => {
+            if (prev.some((a) => a.id === found.id) || prev.length >= 6) {
+              return prev;
+            }
+            return [...prev, found];
+          });
+          textareaRef.current?.focus();
+        }}
+        className={`relative p-2 bg-[#1d1a23] border-t space-y-1.5 shrink-0 transition-colors ${
+          composerDragOver
+            ? "border-[#d7bdec] bg-[#1b082d]/70 ring-1 ring-inset ring-[#d7bdec]/60"
+            : "border-[#4a454d]"
+        }`}
       >
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          disabled={loading}
-          placeholder="Edita clips, carpetas o branding..."
-          className="flex-1 min-w-0 bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[6px] px-2.5 py-1.5 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none"
-        />
-        <button
-          type="submit"
-          disabled={loading || !input.trim()}
-          aria-label="Enviar instrucción al Copiloto IA"
-          className="px-2.5 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] hover:brightness-110 disabled:opacity-50 cursor-pointer flex items-center justify-center shadow-[2px_2px_0px_#07050c]"
-        >
-          <span className="material-symbols-outlined text-[16px]">send</span>
-        </button>
+        {/* Slash Command Autocomplete Popover */}
+        {isSlashMode && slashMatches.length > 0 && (
+          <div
+            role="listbox"
+            aria-label="Comandos rápidos del Copiloto IA"
+            className="absolute bottom-full left-2 right-2 mb-1.5 z-30 rounded-[7px] bg-[#14101c] border border-[#d7bdec]/55 shadow-[0_8px_24px_rgba(0,0,0,0.75)] py-1 max-h-56 overflow-y-auto"
+          >
+            {slashMatches.map((item, idx) => {
+              const active = idx === safeSlashIndex;
+              return (
+                <button
+                  key={item.cmd}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    handleRunAction(item);
+                  }}
+                  className={`w-full px-2.5 py-1.5 flex items-center gap-2 text-left transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[#1b082d] text-[#d7bdec]"
+                      : "text-[#ccc4ce] hover:bg-[#211e27]"
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[15px] shrink-0">
+                    {item.icon}
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="stitch-data-mono text-[11px] font-semibold">
+                        {item.cmd}
+                      </span>
+                      <span className="stitch-label-micro text-[#9c8bb8] truncate">
+                        {item.label}
+                      </span>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Quick Actions Popover (from ⚡ button) */}
+        {showActionsMenu && !isSlashMode && (
+          <div
+            ref={actionsMenuRef}
+            className="absolute bottom-full left-2 right-2 mb-1.5 z-30 rounded-[7px] bg-[#14101c] border border-[#4a454d] shadow-[0_8px_24px_rgba(0,0,0,0.75)] p-1.5 space-y-0.5 max-h-64 overflow-y-auto"
+          >
+            <p className="px-2 py-0.5 stitch-label-micro uppercase text-[#9c8bb8]">
+              Acciones de Studio IA
+            </p>
+            {COPILOT_ACTIONS.map((item) => (
+              <button
+                key={item.cmd}
+                type="button"
+                disabled={loading}
+                onClick={() => handleRunAction(item)}
+                className="w-full px-2 py-1.5 rounded-[5px] flex items-center gap-2 text-left hover:bg-[#1b082d] text-[#e7e0ec] hover:text-[#d7bdec] transition-colors cursor-pointer disabled:opacity-45"
+              >
+                <span
+                  className={`material-symbols-outlined text-[15px] shrink-0 ${
+                    item.accent === "cyan"
+                      ? "text-[#7dd3fc]"
+                      : item.accent === "purple"
+                        ? "text-[#d7bdec]"
+                        : "text-[#ccc4ce]"
+                  }`}
+                >
+                  {item.icon}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="stitch-data-mono text-[11px] truncate">
+                      {item.label}
+                    </span>
+                    <span className="stitch-label-micro text-[#9c8bb8] shrink-0">
+                      {item.cmd}
+                    </span>
+                  </div>
+                  <p className="stitch-label-micro text-[#9c8bb8] truncate">
+                    {item.description}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Attached @Asset Pills (dropped from MEDIOS) */}
+        {attachedAssets.length > 0 && (
+          <div className="flex flex-wrap gap-1">
+            {attachedAssets.map((asset) => (
+              <span
+                key={asset.id}
+                className="inline-flex items-center gap-1 pl-1 pr-1.5 py-0.5 rounded-[4px] bg-[#1b082d] border border-[#d7bdec]/50 stitch-label-micro text-[#d7bdec] max-w-[160px]"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={thumbUrl(asset.id)}
+                  alt={asset.fileName}
+                  className="w-3.5 h-3.5 rounded-[2px] object-cover shrink-0 bg-[#07050c]"
+                />
+                <span className="truncate">@{asset.fileName}</span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setAttachedAssets((prev) =>
+                      prev.filter((a) => a.id !== asset.id)
+                    )
+                  }
+                  aria-label={`Quitar ${asset.fileName}`}
+                  className="text-[#9c8bb8] hover:text-white cursor-pointer leading-none ml-0.5"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="flex items-end gap-1.5">
+          <button
+            type="button"
+            disabled={loading}
+            onClick={() => setShowActionsMenu((v) => !v)}
+            title="Acciones rápidas y comandos /"
+            aria-label="Abrir acciones rápidas del Copiloto IA"
+            className={`p-1.5 rounded-[6px] border cursor-pointer flex items-center justify-center shrink-0 transition-colors disabled:opacity-45 ${
+              showActionsMenu
+                ? "bg-[#1b082d] border-[#d7bdec] text-[#d7bdec]"
+                : "bg-[#100d15] border-[#4a454d] text-[#ccc4ce] hover:border-[#d7bdec] hover:text-[#d7bdec]"
+            }`}
+          >
+            <span className="material-symbols-outlined text-[16px]">bolt</span>
+          </button>
+
+          <textarea
+            ref={textareaRef}
+            rows={1}
+            value={input}
+            disabled={loading}
+            onChange={(e) => {
+              const val = e.target.value;
+              setInput(val);
+              setSlashActiveIndex(0);
+              const el = e.currentTarget;
+              el.style.height = "auto";
+              el.style.height = `${Math.min(el.scrollHeight, 112)}px`;
+            }}
+            onKeyDown={(e) => {
+              if (isSlashMode && slashMatches.length > 0) {
+                if (e.key === "ArrowDown") {
+                  e.preventDefault();
+                  setSlashActiveIndex((safeSlashIndex + 1) % slashMatches.length);
+                  return;
+                }
+                if (e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setSlashActiveIndex(
+                    (safeSlashIndex - 1 + slashMatches.length) %
+                      slashMatches.length
+                  );
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  handleRunAction(slashMatches[safeSlashIndex]);
+                  return;
+                }
+                if (e.key === "Escape") {
+                  e.preventDefault();
+                  setInput("");
+                  setSlashActiveIndex(0);
+                  return;
+                }
+              } else if (e.key === "Escape" && showActionsMenu) {
+                e.preventDefault();
+                setShowActionsMenu(false);
+                return;
+              }
+
+              if (e.key === "Enter" && !e.shiftKey) {
+                e.preventDefault();
+                handleComposerSubmit();
+              }
+            }}
+            placeholder={
+              composerDragOver
+                ? "Suelta para adjuntar al Copiloto..."
+                : "Escribe una instrucción o /comando..."
+            }
+            className="flex-1 min-w-0 resize-none bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[6px] px-2.5 py-1.5 stitch-body-sm text-[#e7e0ec] placeholder-[#9c8bb8] outline-none leading-snug max-h-28 overflow-y-auto"
+          />
+
+          {loading ? (
+            <button
+              type="button"
+              onClick={handleStopGeneration}
+              title="Detener respuesta actual"
+              aria-label="Detener respuesta del Copiloto IA"
+              className="px-2.5 py-1.5 rounded-[6px] bg-[#ffb4ab] text-[#3b0b0c] hover:brightness-110 cursor-pointer flex items-center justify-center shadow-[2px_2px_0px_#07050c] shrink-0"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                stop
+              </span>
+            </button>
+          ) : (
+            <button
+              type="submit"
+              disabled={!input.trim() && attachedAssets.length === 0}
+              aria-label="Enviar instrucción al Copiloto IA"
+              className="px-2.5 py-1.5 rounded-[6px] bg-[#d7bdec] text-[#3b284e] hover:brightness-110 disabled:opacity-50 cursor-pointer flex items-center justify-center shadow-[2px_2px_0px_#07050c] shrink-0"
+            >
+              <span className="material-symbols-outlined text-[16px]">
+                send
+              </span>
+            </button>
+          )}
+        </div>
       </form>
 
       {/* "Limpiar" Broom Confirmation Popup (<= 50 words) */}

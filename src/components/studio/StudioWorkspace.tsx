@@ -1195,11 +1195,24 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               shareToken={shareToken}
               composition={composition}
               folders={data.block.folders ?? []}
+              assets={data.block.assets}
               canUndo={undoStack.length > 0}
               onUndo={handleUndo}
               onAiCompositionApplied={(nextComp, affectedClipIds) =>
                 commitComposition(nextComp, affectedClipIds)
               }
+              onFocusClip={(clipId) => {
+                const found = composition.tracks
+                  .flatMap((t) => t.clips)
+                  .find((c) => c.id === clipId);
+                setSelectedClipId(clipId);
+                setLeftTab("tools");
+                if (found) {
+                  setIsPlaying(false);
+                  setCurrentTime(found.startSec);
+                }
+                setMobilePanel("editor");
+              }}
               onBrandboardUpdated={handleBrandboardUpdated}
               onMediaLibraryUpdated={applyMediaState}
               onTrashAssets={handleTrashAssets}

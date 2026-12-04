@@ -126,13 +126,28 @@ function extractJsonArray(rawText: string): Array<Record<string, unknown>> {
     .replace(/```\s*$/i, "")
     .trim();
 
+  const filterObjects = (arr: unknown[]): Array<Record<string, unknown>> =>
+    arr.filter(
+      (x): x is Record<string, unknown> => Boolean(x && typeof x === "object")
+    );
+
+  const unwrapContainer = (parsed: unknown): Array<Record<string, unknown>> | null => {
+    if (Array.isArray(parsed)) return filterObjects(parsed);
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      for (const key of ["items", "results", "assets", "files", "data"]) {
+        if (Array.isArray(obj[key])) {
+          return filterObjects(obj[key] as unknown[]);
+        }
+      }
+    }
+    return null;
+  };
+
   try {
     const parsed = JSON.parse(cleaned) as unknown;
-    if (Array.isArray(parsed)) {
-      return parsed.filter(
-        (x): x is Record<string, unknown> => Boolean(x && typeof x === "object")
-      );
-    }
+    const unwrapped = unwrapContainer(parsed);
+    if (unwrapped) return unwrapped;
   } catch {
     // Fallback slice
   }
@@ -142,11 +157,7 @@ function extractJsonArray(rawText: string): Array<Record<string, unknown>> {
   if (start >= 0 && end > start) {
     try {
       const parsed = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
-      if (Array.isArray(parsed)) {
-        return parsed.filter(
-          (x): x is Record<string, unknown> => Boolean(x && typeof x === "object")
-        );
-      }
+      if (Array.isArray(parsed)) return filterObjects(parsed);
     } catch {
       return [];
     }
@@ -231,24 +242,28 @@ export async function indexRootBlockAssetsWithGemini(params: {
   }
 
   if (withThumbs.length === 0) {
+    console.warn("[mediaVisualIndexer] No thumbnails generated for candidates", {
+      blockId: params.blockId,
+      candidates: candidates.length,
+    });
     return { indexedNow: 0, totalRoot, alreadyIndexed };
   }
 
   const ai = new GoogleGenAI({ apiKey: params.apiKey });
   let indexedNow = 0;
 
-  const BATCH_SIZE = 12;
+  const BATCH_SIZE = 8;
   for (let offset = 0; offset < withThumbs.length; offset += BATCH_SIZE) {
     const batch = withThumbs.slice(offset, offset + BATCH_SIZE);
     const parts: Part[] = [
       {
         text: `Analiza estas ${batch.length} miniaturas reales de la carpeta "Raíz del bloque" de un proyecto de vídeo.
-Para CADA imagen (identificada por su assetId exacto), describe qué se ve realmente (producto/comida/plato, acción, encuadre, iluminación y potencial viral) para que un Director IA pueda proponer escenas reales sin inventar tomas.
+Para CADA imagen (identificada por su índice numérico "idx" del 1 al ${batch.length}), describe qué se ve realmente (producto/comida/plato, acción, encuadre, iluminación y potencial viral) para que un Director IA pueda proponer escenas reales sin inventar tomas.
 
 Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
 [
   {
-    "assetId": "ID exacto",
+    "idx": 1,
     "summary": "Descripción visual concreta en español (máx 120 caracteres)",
     "shotType": "macro | detalle | plano_medio | general | ambiente",
     "suggestedRole": "hook | showcase | proof | cta | transition",
@@ -259,9 +274,9 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
       },
     ];
 
-    batch.forEach(({ asset, b64 }) => {
+    batch.forEach(({ asset, b64 }, i) => {
       parts.push({
-        text: `Archivo assetId="${asset.id}" nombre="${asset.fileName}" tipo="${asset.mediaKind}"`,
+        text: `Imagen idx=${i + 1} nombre="${asset.fileName}" tipo="${asset.mediaKind}"`,
       });
       parts.push({
         inlineData: {
@@ -279,28 +294,61 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
           ai.models.generateContent({
             model,
             contents: [{ role: "user", parts }],
-            config: is25 ? { thinkingConfig: { thinkingBudget: 0 } } : undefined,
+            config: {
+              responseMimeType: "application/json",
+              ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
           }),
-          20_000,
+          25_000,
           `VisualIndexer (${model})`
         );
-        const parsed = extractJsonArray(response.text?.trim() ?? "");
+        const rawText = response.text?.trim() ?? "";
+        const parsed = extractJsonArray(rawText);
         if (parsed.length > 0) {
           rows = parsed;
           break;
         }
-      } catch {
-        // Fallback to next model
+        console.warn("[mediaVisualIndexer] empty parsed rows", {
+          model,
+          preview: rawText.slice(0, 220),
+        });
+      } catch (err) {
+        console.warn("[mediaVisualIndexer] model failed or empty", {
+          model,
+          err: err instanceof Error ? err.message : String(err),
+        });
       }
     }
 
     const validIds = new Set(batch.map((b) => b.asset.id));
+    const processedIds = new Set<string>();
+    let batchMatched = 0;
+
     for (const row of rows) {
-      const assetId = String(row.assetId ?? "").trim();
-      if (!validIds.has(assetId)) continue;
+      let assetId = "";
+      const idxRaw = Number(row.idx ?? row.index);
+      if (Number.isInteger(idxRaw) && idxRaw >= 1 && idxRaw <= batch.length) {
+        assetId = batch[idxRaw - 1].asset.id;
+      } else {
+        const rawId = String(row.assetId ?? "").trim();
+        if (validIds.has(rawId)) {
+          assetId = rawId;
+        } else {
+          const rawName = String(row.fileName ?? "").trim().toLowerCase();
+          if (rawName) {
+            const matchByName = batch.find(
+              (b) => b.asset.fileName.trim().toLowerCase() === rawName
+            );
+            if (matchByName) assetId = matchByName.asset.id;
+          }
+        }
+      }
+
+      if (!assetId || processedIds.has(assetId)) continue;
       const summary = String(row.summary ?? "").trim().slice(0, 220);
       if (!summary) continue;
 
+      processedIds.add(assetId);
       const meta: AssetVisualMeta = {
         shotType: normalizeShotType(row.shotType),
         suggestedRole: normalizeRole(row.suggestedRole),
@@ -320,6 +368,15 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
         },
       });
       indexedNow += 1;
+      batchMatched += 1;
+    }
+
+    if (rows.length > 0 && batchMatched === 0) {
+      console.warn("[mediaVisualIndexer] rows returned but 0 matched", {
+        batchSize: batch.length,
+        rowsCount: rows.length,
+        sample: JSON.stringify(rows[0]).slice(0, 240),
+      });
     }
   }
 
