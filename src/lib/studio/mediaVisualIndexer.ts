@@ -1,8 +1,16 @@
 import fsp from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import crypto from "node:crypto";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { GoogleGenAI, type Part } from "@google/genai";
 import { prisma } from "@/lib/prisma";
 import { getOrCreateThumbnail } from "@/lib/clients/thumbnailService";
+import { resolveSafeMediaPath } from "@/lib/clients/mediaStorage";
 import type { MediaKind } from "@/types";
+
+const execFileAsync = promisify(execFile);
 
 export type AssetShotType =
   | "macro"
@@ -18,11 +26,96 @@ export type AssetSuggestedRole =
   | "cta"
   | "transition";
 
+export interface AssetVideoMoment {
+  startSec: number;
+  endSec: number;
+  desc: string;
+}
+
 export interface AssetVisualMeta {
   shotType: AssetShotType;
   suggestedRole: AssetSuggestedRole;
   visualScore: number;
   tags: string[];
+  durationSec?: number;
+  bestStartSec?: number;
+  bestDurationSec?: number;
+  moments?: AssetVideoMoment[];
+}
+
+async function probeVideoDurationSec(absPath: string): Promise<number | undefined> {
+  try {
+    const { stdout } = await execFileAsync(
+      "ffprobe",
+      [
+        "-v",
+        "error",
+        "-show_entries",
+        "format=duration",
+        "-of",
+        "default=noprint_wrappers=1:nokey=1",
+        absPath,
+      ],
+      { timeout: 4000 }
+    );
+    const val = Number.parseFloat(stdout.trim());
+    if (Number.isFinite(val) && val > 0.2) {
+      return Math.round(val * 10) / 10;
+    }
+  } catch {
+    // ffprobe unavailable or unreadable
+  }
+  return undefined;
+}
+
+async function buildVideoContactSheet(
+  storagePath: string
+): Promise<{ b64: string; durationSec?: number; isContactSheet: boolean } | null> {
+  try {
+    const absPath = resolveSafeMediaPath(storagePath);
+    await fsp.access(absPath);
+    const durationSec = await probeVideoDurationSec(absPath);
+    const safeDur = Math.max(1.5, durationSec ?? 6);
+    const sampleRate = (6 / safeDur).toFixed(4);
+    const tmpFile = path.join(
+      os.tmpdir(),
+      `chron0v4_cs_${crypto.randomBytes(6).toString("hex")}.webp`
+    );
+
+    try {
+      await execFileAsync(
+        "ffmpeg",
+        [
+          "-y",
+          "-i",
+          absPath,
+          "-vf",
+          `fps=${sampleRate},scale=240:-2:force_original_aspect_ratio=decrease,drawtext=text='%{pts\\:flt}s':x=6:y=6:fontsize=16:fontcolor=white:box=1:boxcolor=black@0.75,tile=3x2`,
+          "-frames:v",
+          "1",
+          "-c:v",
+          "libwebp",
+          "-quality",
+          "68",
+          tmpFile,
+        ],
+        { timeout: 12_000 }
+      );
+      const buf = await fsp.readFile(tmpFile);
+      if (buf.byteLength > 0) {
+        return {
+          b64: buf.toString("base64"),
+          durationSec,
+          isContactSheet: true,
+        };
+      }
+    } finally {
+      await fsp.unlink(tmpFile).catch(() => {});
+    }
+  } catch {
+    // Fall back to standard thumbnail
+  }
+  return null;
 }
 
 export interface IndexRootAssetsResult {
@@ -41,6 +134,10 @@ export interface VisualSearchMatch {
   suggestedRole: AssetSuggestedRole;
   visualScore: number;
   tags: string[];
+  durationSec?: number;
+  bestStartSec?: number;
+  bestDurationSec?: number;
+  moments?: AssetVideoMoment[];
   matchedTerms: string[];
   matchScore: number;
 }
@@ -139,13 +236,45 @@ export function parseAssetVisualMeta(
       ? Math.max(1, Math.min(10, Math.round(scoreRaw)))
       : 6;
     const tags = Array.isArray(parsed.tags)
-      ? parsed.tags.map(String).filter(Boolean).slice(0, 6)
+      ? parsed.tags.map(String).filter(Boolean).slice(0, 8)
       : [];
+    const durationSec = Number.isFinite(Number(parsed.durationSec))
+      ? Math.max(0.5, Math.round(Number(parsed.durationSec) * 10) / 10)
+      : undefined;
+    const bestStartSec = Number.isFinite(Number(parsed.bestStartSec))
+      ? Math.max(0, Math.round(Number(parsed.bestStartSec) * 10) / 10)
+      : undefined;
+    const bestDurationSec = Number.isFinite(Number(parsed.bestDurationSec))
+      ? Math.max(0.8, Math.min(12, Math.round(Number(parsed.bestDurationSec) * 10) / 10))
+      : undefined;
+    const moments = Array.isArray(parsed.moments)
+      ? parsed.moments
+          .map((m): AssetVideoMoment | null => {
+            if (!m || typeof m !== "object") return null;
+            const obj = m as Record<string, unknown>;
+            const startSec = Number(obj.startSec ?? 0);
+            const endSec = Number(obj.endSec ?? startSec + 2);
+            const desc = String(obj.desc ?? "").trim().slice(0, 90);
+            if (!desc || !Number.isFinite(startSec)) return null;
+            return {
+              startSec: Math.max(0, Math.round(startSec * 10) / 10),
+              endSec: Math.max(startSec + 0.5, Math.round(endSec * 10) / 10),
+              desc,
+            };
+          })
+          .filter((x): x is AssetVideoMoment => x !== null)
+          .slice(0, 4)
+      : undefined;
+
     return {
       shotType: normalizeShotType(parsed.shotType),
       suggestedRole: normalizeRole(parsed.suggestedRole),
       visualScore,
       tags,
+      ...(durationSec !== undefined ? { durationSec } : {}),
+      ...(bestStartSec !== undefined ? { bestStartSec } : {}),
+      ...(bestDurationSec !== undefined ? { bestDurationSec } : {}),
+      ...(moments && moments.length > 0 ? { moments } : {}),
     };
   } catch {
     return null;
@@ -253,9 +382,26 @@ export async function indexRootBlockAssetsWithGemini(params: {
   const pickedPhotos = sampleDistributed(unindexedPhotos, photoBudget);
 
   const candidates = [...pickedVideos, ...pickedPhotos];
+  type PreparedThumb = {
+    asset: (typeof candidates)[number];
+    b64: string;
+    durationSec?: number;
+    isContactSheet: boolean;
+  };
   const thumbResults = await Promise.all(
-    candidates.map(async (asset) => {
+    candidates.map(async (asset): Promise<PreparedThumb | null> => {
       try {
+        if (asset.mediaKind === "VIDEO") {
+          const sheet = await buildVideoContactSheet(asset.storagePath);
+          if (sheet) {
+            return {
+              asset,
+              b64: sheet.b64,
+              durationSec: sheet.durationSec,
+              isContactSheet: true,
+            };
+          }
+        }
         const thumbPath = await getOrCreateThumbnail({
           assetId: asset.id,
           storagePath: asset.storagePath,
@@ -265,15 +411,17 @@ export async function indexRootBlockAssetsWithGemini(params: {
         if (!thumbPath) return null;
         const buf = await fsp.readFile(thumbPath);
         if (buf.byteLength === 0) return null;
-        return { asset, b64: buf.toString("base64") };
+        return {
+          asset,
+          b64: buf.toString("base64"),
+          isContactSheet: false,
+        };
       } catch {
         return null;
       }
     })
   );
-  const withThumbs = thumbResults.filter(
-    (x): x is { asset: (typeof candidates)[number]; b64: string } => x !== null
-  );
+  const withThumbs = thumbResults.filter((x): x is PreparedThumb => x !== null);
 
   if (withThumbs.length === 0) {
     console.warn("[mediaVisualIndexer] No thumbnails generated for candidates", {
@@ -295,12 +443,16 @@ export async function indexRootBlockAssetsWithGemini(params: {
   const processBatch = async (batch: typeof withThumbs): Promise<number> => {
     const parts: Part[] = [
       {
-        text: `Analiza literalmente estas ${batch.length} miniaturas reales de un proyecto de vídeo.
-REGLA CRÍTICA DE PRECISIÓN VISUAL: describe ÚNICAMENTE lo que se ve de verdad en la foto/fotograma. NUNCA asumas ni confundas platos o formas:
-- Distingue claramente entre: arepa (redonda y plana, en parrilla/plancha o rellena), empanada (forma de media luna dorada/frita), tequeño/dedito, patacón, plato completo, bebida/jugo, salsa/ají, preparación en cocina, fachada/local, equipo/clientes o toma oscura/borrosa.
-- Incluye en "tags" el sustantivo exacto de lo que aparece (ej. ["arepa", "parrilla", "horno"] o ["empanada", "frita", "dorada", "aji"]).
+        text: `Analiza literalmente estas ${batch.length} muestras reales de un proyecto de vídeo.
+REGLA CRÍTICA DE PRECISIÓN VISUAL: describe ÚNICAMENTE lo que se ve de verdad. NUNCA asumas ni confundas platos o formas:
+- Distingue claramente entre: arepa (redonda/plana en parrilla o rellena), empanada (media luna dorada/frita), tequeño/dedito, patacón, plato completo, bebida/jugo, salsa/ají, preparación en cocina, fachada/local, equipo/clientes o toma oscura/borrosa.
+- Cuando una muestra esté marcada como "hoja_6_frames=true", es una cuadrícula 3x2 de 6 fotogramas del MISMO VÍDEO con el segundo exacto impreso arriba a la izquierda de cada celda (ej. 1.2s, 3.5s...). Lee los segundos reales y devuelve:
+  * "bestStartSec": segundo exacto donde empieza la mejor acción nítida (evita frames negros, suelo o cámara movida).
+  * "bestDurationSec": duración ideal de ese tramo útil (entre 1.5 y 4.5 segundos).
+  * "moments": hasta 3 momentos clave [{ "startSec": 1.2, "endSec": 3.2, "desc": "Mano partiendo empanada crujiente" }].
+- Incluye en "tags" el sustantivo exacto de lo que aparece.
 
-Devuelve ÚNICAMENTE un JSON array válido con este formato estricto para CADA imagen ("idx" del 1 al ${batch.length}):
+Devuelve ÚNICAMENTE un JSON array válido con este formato estricto para CADA muestra ("idx" del 1 al ${batch.length}):
 [
   {
     "idx": 1,
@@ -308,15 +460,22 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto para CADA i
     "shotType": "macro | detalle | plano_medio | general | ambiente",
     "suggestedRole": "hook | showcase | proof | cta | transition",
     "visualScore": 8,
-    "tags": ["empanada", "dorada", "aji"]
+    "tags": ["empanada", "dorada", "aji"],
+    "bestStartSec": 1.5,
+    "bestDurationSec": 2.4,
+    "moments": [{ "startSec": 1.5, "endSec": 3.9, "desc": "Empanada abierta mostrando relleno" }]
   }
 ]`,
       },
     ];
 
-    batch.forEach(({ asset, b64 }, i) => {
+    batch.forEach(({ asset, b64, durationSec, isContactSheet }, i) => {
       parts.push({
-        text: `Imagen idx=${i + 1} nombre="${asset.fileName}" tipo="${asset.mediaKind}"`,
+        text: `Muestra idx=${i + 1} nombre="${asset.fileName}" tipo="${asset.mediaKind}"${
+          isContactSheet
+            ? ` hoja_6_frames=true duracion_total=${durationSec ?? "?"}s`
+            : ""
+        }`,
       });
       parts.push({
         inlineData: {
@@ -390,6 +549,42 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto para CADA i
       if (!summary) continue;
 
       processedIds.add(assetId);
+      const matchedItem = batch.find((b) => b.asset.id === assetId);
+      const durationSec = matchedItem?.durationSec;
+      const rawBestStart = Number(row.bestStartSec);
+      const bestStartSec =
+        Number.isFinite(rawBestStart) && rawBestStart >= 0
+          ? Math.round(
+              Math.min(
+                durationSec ? Math.max(0, durationSec - 1) : 60,
+                rawBestStart
+              ) * 10
+            ) / 10
+          : undefined;
+      const rawBestDur = Number(row.bestDurationSec);
+      const bestDurationSec =
+        Number.isFinite(rawBestDur) && rawBestDur >= 0.8
+          ? Math.round(Math.min(10, rawBestDur) * 10) / 10
+          : undefined;
+      const moments = Array.isArray(row.moments)
+        ? row.moments
+            .map((m): AssetVideoMoment | null => {
+              if (!m || typeof m !== "object") return null;
+              const obj = m as Record<string, unknown>;
+              const st = Number(obj.startSec ?? 0);
+              const en = Number(obj.endSec ?? st + 2);
+              const desc = String(obj.desc ?? "").trim().slice(0, 90);
+              if (!desc || !Number.isFinite(st)) return null;
+              return {
+                startSec: Math.max(0, Math.round(st * 10) / 10),
+                endSec: Math.max(st + 0.5, Math.round(en * 10) / 10),
+                desc,
+              };
+            })
+            .filter((x): x is AssetVideoMoment => x !== null)
+            .slice(0, 4)
+        : undefined;
+
       const meta: AssetVisualMeta = {
         shotType: normalizeShotType(row.shotType),
         suggestedRole: normalizeRole(row.suggestedRole),
@@ -399,6 +594,10 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto para CADA i
         tags: Array.isArray(row.tags)
           ? row.tags.map(String).filter(Boolean).slice(0, 8)
           : [],
+        ...(durationSec !== undefined ? { durationSec } : {}),
+        ...(bestStartSec !== undefined ? { bestStartSec } : {}),
+        ...(bestDurationSec !== undefined ? { bestDurationSec } : {}),
+        ...(moments && moments.length > 0 ? { moments } : {}),
       };
 
       await prisma.contentAsset.update({
@@ -635,6 +834,10 @@ export async function searchVisualMediaForQuery(params: {
         suggestedRole: meta?.suggestedRole ?? "showcase",
         visualScore,
         tags,
+        durationSec: meta?.durationSec,
+        bestStartSec: meta?.bestStartSec,
+        bestDurationSec: meta?.bestDurationSec,
+        moments: meta?.moments,
         matchedTerms,
         matchScore: matchScore > 0 ? matchScore * 10 + visualScore + rootBonus : 0,
       };

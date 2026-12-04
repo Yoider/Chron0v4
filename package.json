@@ -12,6 +12,10 @@
   "dependencies": {
     "@google/genai": "^2.32.0",
     "@prisma/client": "^6.4.1",
+    "@remotion/bundler": "4.0.548",
+    "@remotion/player": "4.0.548",
+    "@remotion/renderer": "4.0.548",
+    "@remotion/transitions": "4.0.548",
     "canvas-confetti": "^1.9.4",
     "html-to-image": "^1.11.13",
     "jspdf": "^4.2.1",
@@ -19,6 +23,7 @@
     "next": "16.4.5",
     "react": "19.3.0",
     "react-dom": "19.3.0",
+    "remotion": "4.0.548",
     "sharp": "^0.35.6",
     "three": "^0.187.0",
     "zod": "^4.6.7"

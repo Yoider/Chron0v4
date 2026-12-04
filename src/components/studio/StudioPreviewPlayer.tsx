@@ -7,13 +7,19 @@ import React, {
   useRef,
   useState,
 } from "react";
+import { Player, type PlayerRef } from "@remotion/player";
 import {
   getCssFilterForClip,
   normalizeStudioComposition,
   studioCompositionSchema,
   type StudioClip,
   type StudioComposition,
+  type StudioTemplateId,
 } from "@/lib/studio/compositionTypes";
+import {
+  ReelComposition,
+  STUDIO_TEMPLATES,
+} from "@/remotion/ReelComposition";
 
 interface TransformPatch {
   xPercent?: number;
@@ -38,6 +44,7 @@ interface StudioPreviewPlayerProps {
   onDuplicateClip?: (clipId: string) => void;
   onDeleteClip?: (clipId: string) => void;
   onDropAssetToStage?: (assetId: string, asOverlay: boolean) => void;
+  onChangeTemplate?: (templateId: StudioTemplateId) => void;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
   onApplyCodeComposition: (next: StudioComposition) => void;
@@ -87,10 +94,55 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   onDuplicateClip,
   onDeleteClip,
   onDropAssetToStage,
+  onChangeTemplate,
   onTogglePlay,
   onSeek,
   onApplyCodeComposition,
 }) => {
+  const [previewEngine, setPreviewEngine] = useState<"remotion" | "canvas">(
+    "remotion"
+  );
+  const remotionPlayerRef = useRef<PlayerRef | null>(null);
+  const fps = composition.meta.fps || 30;
+  const remotionDurationInFrames = Math.max(
+    30,
+    Math.round(Math.max(2, totalDuration) * fps)
+  );
+  const remotionInputProps = useMemo(
+    () => ({
+      composition,
+      mediaBaseUrl: "",
+      shareToken,
+      watermarkAssetId: watermarkAssetId ?? null,
+      isServerRender: false,
+    }),
+    [composition, shareToken, watermarkAssetId]
+  );
+
+  useEffect(() => {
+    if (previewEngine !== "remotion") return;
+    const player = remotionPlayerRef.current;
+    if (!player) return;
+    if (isPlaying) {
+      player.play();
+    } else {
+      player.pause();
+    }
+  }, [isPlaying, previewEngine]);
+
+  useEffect(() => {
+    if (previewEngine !== "remotion") return;
+    const player = remotionPlayerRef.current;
+    if (!player) return;
+    const targetFrame = Math.min(
+      remotionDurationInFrames - 1,
+      Math.max(0, Math.round(currentTime * fps))
+    );
+    const curFrame = player.getCurrentFrame();
+    if (!isPlaying || Math.abs(curFrame - targetFrame) > 8) {
+      player.seekTo(targetFrame);
+    }
+  }, [currentTime, fps, isPlaying, previewEngine, remotionDurationInFrames]);
   const mediaSrc = useCallback(
     (assetId: string, variant?: "lg") => {
       const params = new URLSearchParams();
@@ -563,10 +615,69 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
       ) : (
         <div
           onClick={() => onSelectClip(null)}
-          className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 gap-2 overflow-hidden relative"
+          className="flex-1 min-h-0 flex flex-col items-center justify-center p-2.5 gap-2 overflow-hidden relative"
         >
-          {/* Floating Canvas Quick Transform Bar when an element is selected */}
-          {selectedStageClip && (
+          {/* Viral Template Bar + Remotion/Canvas Engine Switcher */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex items-center justify-center gap-1.5 flex-wrap z-20 max-w-full"
+          >
+            <div className="flex items-center gap-1 bg-[#1d1a23] border border-[#4a454d] rounded-[6px] p-0.5">
+              {STUDIO_TEMPLATES.map((tpl) => {
+                const active =
+                  (composition.meta.templateId ?? "gastro-fast") === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    title={tpl.shortDesc}
+                    onClick={() => onChangeTemplate?.(tpl.id)}
+                    className={`px-2 py-0.5 rounded-[4px] stitch-label-micro uppercase transition-colors cursor-pointer flex items-center gap-1 ${
+                      active
+                        ? "bg-[#1b082d] text-[#d7bdec] border border-[#d7bdec]/55"
+                        : "text-[#ccc4ce] hover:text-[#e7e0ec]"
+                    }`}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full shrink-0"
+                      style={{ backgroundColor: tpl.accent }}
+                    />
+                    <span>{tpl.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center bg-[#1d1a23] border border-[#4a454d] rounded-[6px] p-0.5">
+              <button
+                type="button"
+                onClick={() => setPreviewEngine("remotion")}
+                title="Motor Remotion: transiciones, Ken Burns y subtítulos animados 100% idénticos al MP4 final"
+                className={`px-2 py-0.5 rounded-[4px] stitch-label-micro uppercase cursor-pointer ${
+                  previewEngine === "remotion"
+                    ? "bg-[#142029] text-[#7dd3fc] border border-[#38bdf8]/50"
+                    : "text-[#9c8bb8] hover:text-[#e7e0ec]"
+                }`}
+              >
+                Remotion HD
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewEngine("canvas")}
+                title="Editor interactivo para arrastrar, rotar o escalar capas manualmente"
+                className={`px-2 py-0.5 rounded-[4px] stitch-label-micro uppercase cursor-pointer ${
+                  previewEngine === "canvas"
+                    ? "bg-[#1b082d] text-[#d7bdec] border border-[#d7bdec]/50"
+                    : "text-[#9c8bb8] hover:text-[#e7e0ec]"
+                }`}
+              >
+                Canvas
+              </button>
+            </div>
+          </div>
+
+          {/* Floating Canvas Quick Transform Bar when an element is selected in Canvas mode */}
+          {previewEngine === "canvas" && selectedStageClip && (
             <div
               onClick={(e) => e.stopPropagation()}
               className="flex items-center gap-1.5 px-2.5 py-1 rounded-[6px] bg-[#1d1a23] border border-[#d7bdec]/45 shadow-lg z-20 flex-wrap justify-center"
@@ -673,6 +784,25 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 </span>
               </div>
             )}
+            {/* Remotion HD Frame-Accurate Preview (100% identical to MP4 export) */}
+            {previewEngine === "remotion" ? (
+              <div className="w-full h-full relative">
+                <Player
+                  ref={remotionPlayerRef}
+                  component={ReelComposition}
+                  inputProps={remotionInputProps}
+                  durationInFrames={remotionDurationInFrames}
+                  fps={fps}
+                  compositionWidth={composition.meta.width || 1080}
+                  compositionHeight={composition.meta.height || 1920}
+                  style={{ width: "100%", height: "100%" }}
+                  loop={false}
+                  controls={false}
+                  acknowledgeRemotionLicense
+                />
+              </div>
+            ) : (
+              <>
             {/* Base Clips V1 Pool (Active + Preloaded Next/Prev Double Buffer) */}
             {bufferedV1Clips.map((clip) => {
               if (!clip.assetId) return null;
@@ -977,6 +1107,8 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 </div>
               );
             })}
+              </>
+            )}
 
             {/* Magnetic Center Alignment Guides */}
             {snapCenterX && (

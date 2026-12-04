@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import { resolveStudioAccess } from "@/lib/studio/studioAccess";
 import { studioCompositionSchema } from "@/lib/studio/compositionTypes";
 import { renderCompositionWithFfmpeg } from "@/lib/studio/ffmpegRenderer";
+import { renderCompositionWithRemotion } from "@/lib/studio/remotionRenderer";
 
 interface RouteContext {
   params: Promise<{ blockId: string }>;
@@ -42,13 +43,32 @@ export async function POST(req: NextRequest, context: RouteContext) {
       },
     });
 
-    const result = await renderCompositionWithFfmpeg({
+    const brandboard = await prisma.clientBrandboard.findUnique({
+      where: { clientId: block.clientId },
+      select: { watermarkAssetId: true },
+    });
+
+    let result = await renderCompositionWithRemotion({
       clientId: block.clientId,
       blockId: block.id,
       projectId: body.projectId,
       actorName: access.actorName,
       composition: body.composition,
+      watermarkAssetId: brandboard?.watermarkAssetId ?? null,
     });
+
+    if (!result.ok) {
+      const fallback = await renderCompositionWithFfmpeg({
+        clientId: block.clientId,
+        blockId: block.id,
+        projectId: body.projectId,
+        actorName: access.actorName,
+        composition: body.composition,
+      });
+      if (fallback.ok) {
+        result = fallback;
+      }
+    }
 
     if (!result.ok) {
       return NextResponse.json(

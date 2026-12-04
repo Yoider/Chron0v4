@@ -1083,6 +1083,13 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               onDuplicateClip={handleDuplicateClip}
               onDeleteClip={handleDeleteClip}
               onDropAssetToStage={handleDropAssetToStage}
+              onChangeTemplate={(templateId) => {
+                const res = applyStudioOperation(composition, {
+                  type: "set_template",
+                  templateId,
+                });
+                commitComposition(res.composition);
+              }}
               onApplyCodeComposition={(nextComp) =>
                 commitComposition(nextComp)
               }

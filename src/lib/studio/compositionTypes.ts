@@ -38,6 +38,14 @@ export type StudioFilterPreset = z.infer<typeof studioFilterSchema>;
 export const studioTransitionSchema = z.enum(["none", "fade", "zoom", "slide"]);
 export type StudioTransition = z.infer<typeof studioTransitionSchema>;
 
+export const studioTemplateIdSchema = z.enum([
+  "gastro-fast",
+  "hormozi-punch",
+  "editorial-clean",
+  "dark-fantasy",
+]);
+export type StudioTemplateId = z.infer<typeof studioTemplateIdSchema>;
+
 export const captionPresetSchema = z.enum([
   "reels-bone",
   "dark-fantasy-lilac",
@@ -115,6 +123,7 @@ export const studioCompositionSchema = z.object({
     height: z.number().int().positive().default(1920),
     fps: z.number().int().min(15).max(60).default(30),
     background: z.string().default("#07050c"),
+    templateId: studioTemplateIdSchema.optional(),
   }),
   brandStyle: studioBrandStyleSchema,
   tracks: z.array(studioTrackSchema).min(4).max(5),
@@ -225,6 +234,7 @@ export function createDefaultComposition(
       height: 1920,
       fps: 30,
       background: "#07050c",
+      templateId: "gastro-fast",
     },
     brandStyle: {
       primaryColor: brandboard?.primaryColor ?? "#1b082d",
@@ -321,7 +331,27 @@ export type StudioOperation =
       kind: "video" | "image" | "audio";
       trackId?: StudioTrackId;
       startSec?: number;
+      trimStartSec?: number;
       durationSec?: number;
+    }
+  | {
+      type: "set_template";
+      templateId: StudioTemplateId;
+    }
+  | {
+      type: "build_viral_reel";
+      templateId?: StudioTemplateId;
+      scenes: Array<{
+        assetId: string;
+        label: string;
+        kind: "video" | "image";
+        trimStartSec?: number;
+        durationSec: number;
+        transitionIn?: StudioTransition;
+        captionText?: string;
+        role?: StudioScriptRole;
+        scale?: number;
+      }>;
     }
   | {
       type: "trim_clip";
@@ -497,6 +527,124 @@ export function applyStudioOperation(
       break;
     }
 
+    case "set_template": {
+      comp.meta.templateId = op.templateId;
+      appliedLabels.push(`Plantilla visual cambiada a ${op.templateId}`);
+      break;
+    }
+
+    case "build_viral_reel": {
+      if (op.templateId) {
+        comp.meta.templateId = op.templateId;
+      }
+      const vTrack = comp.tracks.find((tr) => tr.id === "V1");
+      const tTrack = comp.tracks.find((tr) => tr.id === "T1");
+      let sTrack = comp.tracks.find((tr) => tr.id === "S1");
+      if (!sTrack) {
+        sTrack = { id: "S1", name: "S1 Guión (IA)", muted: false, locked: false, clips: [] };
+        comp.tracks.push(sTrack);
+      }
+
+      if (vTrack && tTrack && op.scenes.length > 0) {
+        const nextV: StudioClip[] = [];
+        const nextT: StudioClip[] = [];
+        const nextS: StudioClip[] = [];
+        let cursor = 0;
+
+        op.scenes.forEach((sc, idx) => {
+          const dur = roundSec(Math.max(0.8, Math.min(12, sc.durationSec || 2.5)));
+          const trimStart = roundSec(Math.max(0, sc.trimStartSec ?? 0));
+          const vId = makeClipId("v");
+          const defaultTrans: StudioTransition =
+            idx === 0 ? "fade" : idx % 2 === 0 ? "zoom" : "slide";
+
+          nextV.push({
+            id: vId,
+            trackId: "V1",
+            kind: sc.kind,
+            label: sc.label,
+            assetId: sc.assetId,
+            startSec: roundSec(cursor),
+            durationSec: dur,
+            trimStartSec: trimStart,
+            speed: 1,
+            volume: 1,
+            filter: comp.brandStyle.defaultFilter,
+            brightness: comp.brandStyle.brightness,
+            contrast: comp.brandStyle.contrast,
+            saturation: comp.brandStyle.saturation,
+            transitionIn: sc.transitionIn ?? defaultTrans,
+            transitionOut: idx === op.scenes.length - 1 ? "fade" : "none",
+            scale: sc.scale ?? 1,
+          });
+          affectedClipIds.push(vId);
+
+          const caption = (sc.captionText ?? "").trim();
+          if (caption) {
+            const tId = makeClipId("txt");
+            nextT.push({
+              id: tId,
+              trackId: "T1",
+              kind: "text",
+              label: caption.slice(0, 28),
+              assetId: null,
+              startSec: roundSec(cursor),
+              durationSec: dur,
+              trimStartSec: 0,
+              speed: 1,
+              volume: 1,
+              filter: "none",
+              brightness: 1,
+              contrast: 1,
+              saturation: 1,
+              transitionIn: "fade",
+              transitionOut: "fade",
+              textContent: caption,
+              fontSize: 44,
+              textColor: "#ffffff",
+              textBg: "transparent",
+              textStrokeColor: "#000000",
+              textStrokeWidth: 3.5,
+              yPercent: idx === 0 ? 46 : 74,
+            });
+            affectedClipIds.push(tId);
+          }
+
+          const sId = makeClipId("sc");
+          nextS.push({
+            id: sId,
+            trackId: "S1",
+            kind: "script",
+            label: `Escena ${idx + 1}: ${(sc.role ?? "showcase").toUpperCase()}`,
+            assetId: null,
+            startSec: roundSec(cursor),
+            durationSec: dur,
+            trimStartSec: 0,
+            speed: 1,
+            volume: 1,
+            filter: "none",
+            brightness: 1,
+            contrast: 1,
+            saturation: 1,
+            transitionIn: "none",
+            transitionOut: "none",
+            scriptRole: sc.role ?? (idx === 0 ? "hook" : idx === op.scenes.length - 1 ? "cta" : "showcase"),
+            scriptNotes: caption || sc.label,
+            visualDirection: `${sc.label} (desde ${trimStart}s · ${dur}s)`,
+          });
+          cursor += dur;
+        });
+
+        vTrack.clips = nextV;
+        tTrack.clips = nextT;
+        sTrack.clips = nextS;
+        appliedLabels.push(
+          `Reel viral montado (${nextV.length} escenas · ${roundSec(cursor)}s · ${comp.meta.templateId ?? "gastro-fast"})`
+        );
+      }
+      break;
+    }
+
     case "add_clip_to_track": {
       const targetTrackId: StudioTrackId =
         op.trackId ??
@@ -515,7 +663,7 @@ export function applyStudioOperation(
           assetId: op.assetId,
           startSec: start,
           durationSec: roundSec(Math.max(0.5, op.durationSec ?? 4)),
-          trimStartSec: 0,
+          trimStartSec: roundSec(Math.max(0, op.trimStartSec ?? 0)),
           speed: 1,
           volume: 1,
           filter: comp.brandStyle.defaultFilter,

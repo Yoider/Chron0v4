@@ -31,6 +31,7 @@ import {
   type StudioComposition,
   type StudioFilterPreset,
   type StudioScriptRole,
+  type StudioTemplateId,
   type StudioTrackId,
   type StudioTransition,
 } from "@/lib/studio/compositionTypes";
@@ -156,9 +157,75 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
           type: Type.NUMBER,
           description: "Segundo de inicio opcional; si se omite se añade al final de la pista",
         },
+        trimStartSec: {
+          type: Type.NUMBER,
+          description: "Segundo interno donde empieza la mejor acción del vídeo (usa bestStartSec del índice multi-frame)",
+        },
         durationSec: { type: Type.NUMBER, description: "Duración en segundos" },
       },
       required: ["assetId"],
+    },
+  },
+  {
+    name: "set_template",
+    description:
+      "Cambia la plantilla visual Remotion del Reel (transiciones reales, Ken Burns y subtítulos animados palabra por palabra).",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        templateId: {
+          type: Type.STRING,
+          description: "gastro-fast | hormozi-punch | editorial-clean | dark-fantasy",
+        },
+      },
+      required: ["templateId"],
+    },
+  },
+  {
+    name: "build_viral_reel",
+    description:
+      "Monta un Reel completo profesional en 1 sola operación sincronizando V1 (con cortes exactos trimStartSec + transiciones), T1 (subtítulos cinéticos cortos sin fondo negro) y S1 (guión) bajo una plantilla Remotion.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        templateId: {
+          type: Type.STRING,
+          description: "gastro-fast | hormozi-punch | editorial-clean | dark-fantasy",
+        },
+        scenes: {
+          type: Type.ARRAY,
+          description: "Lista ordenada de 3 a 7 escenas reales con assetId verificado",
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              assetId: { type: Type.STRING, description: "ID real verificado" },
+              trimStartSec: {
+                type: Type.NUMBER,
+                description: "Segundo interno del vídeo donde empieza la acción nítida (de tramo_recomendado)",
+              },
+              durationSec: {
+                type: Type.NUMBER,
+                description: "Duración ágil de la escena (ej. 1.6 a 3.2s)",
+              },
+              transitionIn: {
+                type: Type.STRING,
+                description: "fade | zoom | slide | none",
+              },
+              captionText: {
+                type: Type.STRING,
+                description: "Subtítulo corto y natural (máx 4-6 palabras, SIN clichés)",
+              },
+              role: {
+                type: Type.STRING,
+                description: "hook | problem | showcase | proof | cta | transition",
+              },
+              scale: { type: Type.NUMBER },
+            },
+            required: ["assetId", "durationSec"],
+          },
+        },
+      },
+      required: ["scenes"],
     },
   },
   {
@@ -891,8 +958,21 @@ export async function POST(req: NextRequest, context: RouteContext) {
         .filter((x) => !topicMatchIds.has(x.a.id))
         .sort((x, y) => y.score - x.score);
 
-      const formatLine = ({ a, meta, tags }: (typeof enriched)[number]) =>
-        `* [${a.id}] ${a.fileName} (${a.mediaKind}) -> VERIFICADO: "${a.aiSummary}" | tags=[${tags.join(", ")}] | plano=${meta?.shotType ?? "general"} | rol=${meta?.suggestedRole ?? "showcase"} | score=${meta?.visualScore ?? 6}/10`;
+      const formatLine = ({ a, meta, tags }: (typeof enriched)[number]) => {
+        const trimHint =
+          meta?.bestStartSec !== undefined
+            ? ` | tramo_recomendado=${meta.bestStartSec}s+${meta.bestDurationSec ?? 2.4}s`
+            : "";
+        const momentsHint =
+          meta?.moments && meta.moments.length > 0
+            ? ` | momentos=[${meta.moments
+                .map((m) => `${m.startSec}-${m.endSec}s:${m.desc}`)
+                .join("; ")}]`
+            : "";
+        return `* [${a.id}] ${a.fileName} (${a.mediaKind}${
+          meta?.durationSec ? `, ${meta.durationSec}s` : ""
+        }) -> VERIFICADO: "${a.aiSummary}" | tags=[${tags.join(", ")}] | plano=${meta?.shotType ?? "general"} | rol=${meta?.suggestedRole ?? "showcase"} | score=${meta?.visualScore ?? 6}/10${trimHint}${momentsHint}`;
+      };
 
       const sections: string[] = [];
       if (keywords.length > 0) {
@@ -987,6 +1067,9 @@ MODO DIRECTOR IA (/grill-me) + CEREBRO DE REFERENCIAS + CATÁLOGO VISUAL REAL:
      2. **NUNCA** asignes un \`assetId\` cuya descripción \`VERIFICADO\` muestre otra cosa (por ejemplo, NUNCA propongas una foto de **arepa** diciendo que es una **empanada**). El \`label\` y \`visualNote\` de cada opción deben coincidir fielmente con lo que realmente se ve en su campo \`VERIFICADO\`.
      3. **NUNCA** elijas un archivo sin índice visual (\`VERIFICADO\`) para \`propose_grill_scene\`. Si tras llamar a \`search_visual_media\` siguen sin aparecer tomas reales del producto pedido, indícalo con total honestidad al usuario (mostrando qué sí apareció en los archivos escaneados y ofreciendo seguir escaneando más lotes o que el usuario cambie la toma desde el selector de la tarjeta).
      4. En cada \`optionItems[i]\`, incluye su \`assetId\` real verificado, un \`label\` descriptivo fiel a la imagen y su \`visualNote\`, además de listar esos mismos \`assetId\` en \`suggestedAssetIds\`.
+   - **REGLA ANTI-CLICHÉ Y MOTOR REMOTION:**
+     - PROHIBIDO escribir copys genéricos de IA como "¿Buscas las mejores...?", "Crujientes por fuera y jugosas por dentro" o frases largas de anuncio tradicional. Usa subtítulos **cortos (3 a 6 palabras)**, naturales, con gancho sensorial, POV o curiosidad real (ej. "El sonido de esta empanada", "Recién salidas, con ají casero", "Imposible comerse solo una").
+     - Cuando el usuario pida montar un Reel completo o terminar el montaje, usa \`build_viral_reel\` con la plantilla Remotion adecuada (\`gastro-fast\`, \`hormozi-punch\`, \`editorial-clean\` o \`dark-fantasy\`) y pasa siempre \`trimStartSec\` tomado de \`tramo_recomendado\` para cortar directo a la mejor acción del vídeo.
    - Avanza **escena por escena (1 recorte por turno)** llamando a \`propose_grill_scene\` para que el usuario elija qué toma real usar, modifique el guión/descripción o apruebe antes de pasar a la siguiente escena.
 2. Cuando el usuario apruebe o edite una escena del grill-me:
    - Llama INMEDIATAMENTE a \`add_script_block\` para guardar ese bloque confirmado en la pista **S1 Guión (IA)** y, usando el \`assetId\` elegido por el usuario (o el de \`suggestedAssetIds\`), añade también su clip visual en \`V1\` y subtítulo en \`T1\` (aplicando zoom/encuadre con \`transform_clip\` si los rasgos activos lo indican).
@@ -1090,6 +1173,20 @@ ${
           if (!asset) {
             resultMsg = "assetId no encontrado en esta carpeta";
           } else {
+            const dbMetaRow = await prisma.contentAsset.findUnique({
+              where: { id: asset.id },
+              select: { aiMetaJson: true },
+            });
+            const parsedMeta = parseAssetVisualMeta(dbMetaRow?.aiMetaJson);
+            const resolvedTrimStart =
+              typeof args.trimStartSec === "number"
+                ? args.trimStartSec
+                : parsedMeta?.bestStartSec ?? 0;
+            const resolvedDuration =
+              typeof args.durationSec === "number"
+                ? args.durationSec
+                : parsedMeta?.bestDurationSec ??
+                  (asset.mediaKind === "VIDEO" ? 3.0 : 2.5);
             const res = applyStudioOperation(workingComp, {
               type: "add_clip_to_track",
               assetId: asset.id,
@@ -1098,12 +1195,8 @@ ${
               trackId: (args.trackId as StudioTrackId | undefined) ?? "V1",
               startSec:
                 typeof args.startSec === "number" ? args.startSec : undefined,
-              durationSec:
-                typeof args.durationSec === "number"
-                  ? args.durationSec
-                  : asset.mediaKind === "VIDEO"
-                    ? 4.5
-                    : 3,
+              trimStartSec: resolvedTrimStart,
+              durationSec: resolvedDuration,
             });
             workingComp = res.composition;
             res.appliedLabels.forEach((label, idx) =>
@@ -1114,6 +1207,110 @@ ${
               })
             );
             resultMsg = res.appliedLabels.join("; ") || "Clip añadido";
+          }
+        } else if (name === "set_template") {
+          const tpl = String(args.templateId ?? "gastro-fast") as StudioTemplateId;
+          const validTpls: StudioTemplateId[] = [
+            "gastro-fast",
+            "hormozi-punch",
+            "editorial-clean",
+            "dark-fantasy",
+          ];
+          const safeTpl = validTpls.includes(tpl) ? tpl : "gastro-fast";
+          const res = applyStudioOperation(workingComp, {
+            type: "set_template",
+            templateId: safeTpl,
+          });
+          workingComp = res.composition;
+          res.appliedLabels.forEach((label, idx) =>
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_${idx}`,
+              label,
+              clipIds: res.affectedClipIds,
+            })
+          );
+          resultMsg = res.appliedLabels.join("; ") || "Plantilla aplicada";
+        } else if (name === "build_viral_reel") {
+          const rawScenes = Array.isArray(args.scenes) ? args.scenes : [];
+          const requestedIds = rawScenes
+            .map((s) =>
+              s && typeof s === "object"
+                ? String((s as Record<string, unknown>).assetId ?? "").trim()
+                : ""
+            )
+            .filter((id) => id && assetById.has(id));
+          const dbMetaRows =
+            requestedIds.length > 0
+              ? await prisma.contentAsset.findMany({
+                  where: { id: { in: requestedIds } },
+                  select: { id: true, aiMetaJson: true },
+                })
+              : [];
+          const metaById = new Map(
+            dbMetaRows.map((r) => [r.id, parseAssetVisualMeta(r.aiMetaJson)])
+          );
+
+          const validScenes = rawScenes
+            .map((raw) => {
+              if (!raw || typeof raw !== "object") return null;
+              const obj = raw as Record<string, unknown>;
+              const id = String(obj.assetId ?? "").trim();
+              const asset = assetById.get(id);
+              if (!asset) return null;
+              const meta = metaById.get(id);
+              return {
+                assetId: asset.id,
+                label: asset.fileName,
+                kind: (asset.mediaKind === "VIDEO" ? "video" : "image") as
+                  | "video"
+                  | "image",
+                trimStartSec:
+                  typeof obj.trimStartSec === "number"
+                    ? obj.trimStartSec
+                    : meta?.bestStartSec ?? 0,
+                durationSec:
+                  typeof obj.durationSec === "number"
+                    ? obj.durationSec
+                    : meta?.bestDurationSec ?? 2.4,
+                transitionIn: obj.transitionIn as StudioTransition | undefined,
+                captionText:
+                  typeof obj.captionText === "string"
+                    ? obj.captionText
+                    : undefined,
+                role:
+                  typeof obj.role === "string"
+                    ? sanitizeScriptRole(obj.role)
+                    : undefined,
+                scale: typeof obj.scale === "number" ? obj.scale : undefined,
+              };
+            })
+            .filter((x): x is NonNullable<typeof x> => x !== null)
+            .slice(0, 10);
+
+          if (validScenes.length === 0) {
+            resultMsg = "Ningún assetId válido encontrado para montar el Reel.";
+          } else {
+            const tplRaw = String(args.templateId ?? "gastro-fast") as StudioTemplateId;
+            const validTpls: StudioTemplateId[] = [
+              "gastro-fast",
+              "hormozi-punch",
+              "editorial-clean",
+              "dark-fantasy",
+            ];
+            const res = applyStudioOperation(workingComp, {
+              type: "build_viral_reel",
+              templateId: validTpls.includes(tplRaw) ? tplRaw : "gastro-fast",
+              scenes: validScenes,
+            });
+            workingComp = res.composition;
+            res.appliedLabels.forEach((label, idx) =>
+              executedOps.push({
+                id: `${Date.now()}_${executedOps.length}_${idx}`,
+                label,
+                clipIds: res.affectedClipIds,
+              })
+            );
+            resultMsg = res.appliedLabels.join("; ") || "Reel viral montado";
           }
         } else if (name === "trim_clip") {
           const res = applyStudioOperation(workingComp, {
