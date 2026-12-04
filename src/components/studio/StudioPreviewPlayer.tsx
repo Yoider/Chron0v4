@@ -679,7 +679,45 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               const isActive = activeBaseClip?.id === clip.id;
               const tr = getEffectiveTransform(clip);
               const isSelected = isActive && selectedClipId === clip.id;
-              const opacity = isActive ? (clip.opacity ?? 1) : 0;
+
+              let effOpacity = isActive ? (clip.opacity ?? 1) : 0;
+              let effScale = tr.scale;
+              let txPct = 0;
+
+              if (isActive) {
+                const transDur = Math.min(0.45, clip.durationSec / 2.5);
+                const elapsed = Math.max(0, currentTime - clip.startSec);
+                const remaining = Math.max(
+                  0,
+                  clip.startSec + clip.durationSec - currentTime
+                );
+
+                if (clip.transitionIn !== "none" && elapsed < transDur) {
+                  const p = Math.max(0, Math.min(1, elapsed / transDur));
+                  if (clip.transitionIn === "fade") {
+                    effOpacity *= p;
+                  } else if (clip.transitionIn === "zoom") {
+                    effOpacity *= 0.35 + 0.65 * p;
+                    effScale *= 1 + (1 - p) * 0.16;
+                  } else if (clip.transitionIn === "slide") {
+                    effOpacity *= 0.4 + 0.6 * p;
+                    txPct += (1 - p) * 14;
+                  }
+                }
+
+                if (clip.transitionOut !== "none" && remaining < transDur) {
+                  const p = Math.max(0, Math.min(1, remaining / transDur));
+                  if (clip.transitionOut === "fade") {
+                    effOpacity *= p;
+                  } else if (clip.transitionOut === "zoom") {
+                    effOpacity *= 0.35 + 0.65 * p;
+                    effScale *= 1 + (1 - p) * 0.12;
+                  } else if (clip.transitionOut === "slide") {
+                    effOpacity *= 0.4 + 0.6 * p;
+                    txPct -= (1 - p) * 14;
+                  }
+                }
+              }
 
               return (
                 <div
@@ -701,8 +739,8 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                   style={{
                     left: `${tr.xPercent}%`,
                     top: `${tr.yPercent}%`,
-                    transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
-                    opacity,
+                    transform: `translate(calc(-50% + ${txPct.toFixed(1)}%), -50%) scale(${effScale.toFixed(3)}) rotate(${tr.rotationDeg}deg)`,
+                    opacity: effOpacity,
                     zIndex: isActive ? 2 : 1,
                   }}
                   className={`absolute w-full h-full ${
@@ -838,6 +876,31 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
               const tr = getEffectiveTransform(txt);
               const isSelected = selectedClipId === txt.id;
               const isEditing = editingTextId === txt.id;
+              const bgRaw = (txt.textBg ?? "#1b082d").trim().toLowerCase();
+              const isTransparentBg =
+                bgRaw === "transparent" || bgRaw === "none" || bgRaw === "";
+              const strokeW = txt.textStrokeWidth ?? 0;
+              const strokeC = txt.textStrokeColor || "#000000";
+              const previewFontPx = Math.max(
+                12,
+                Math.min(34, Math.round((txt.fontSize ?? 34) * 0.48))
+              );
+              const outlineShadow =
+                strokeW > 0
+                  ? [
+                      `${strokeW}px 0 0 ${strokeC}`,
+                      `-${strokeW}px 0 0 ${strokeC}`,
+                      `0 ${strokeW}px 0 ${strokeC}`,
+                      `0 -${strokeW}px 0 ${strokeC}`,
+                      `${strokeW}px ${strokeW}px 0 ${strokeC}`,
+                      `-${strokeW}px -${strokeW}px 0 ${strokeC}`,
+                      `${strokeW}px -${strokeW}px 0 ${strokeC}`,
+                      `-${strokeW}px ${strokeW}px 0 ${strokeC}`,
+                      `0 2px 6px rgba(0,0,0,0.85)`,
+                    ].join(", ")
+                  : isTransparentBg
+                    ? "0 2px 6px rgba(0,0,0,0.9)"
+                    : undefined;
 
               return (
                 <div
@@ -856,16 +919,30 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                     left: `${tr.xPercent}%`,
                     top: `${tr.yPercent}%`,
                     transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
-                    backgroundColor: txt.textBg || "#1b082d",
+                    backgroundColor: isTransparentBg
+                      ? "transparent"
+                      : txt.textBg || "#1b082d",
                     color: txt.textColor || "#d7bdec",
                     fontFamily: composition.brandStyle.fontFamily,
+                    fontSize: `${previewFontPx}px`,
                     opacity: txt.opacity ?? 1,
+                    ...(strokeW > 0
+                      ? {
+                          WebkitTextStroke: `${Math.max(1, strokeW * 0.65)}px ${strokeC}`,
+                          paintOrder: "stroke fill",
+                        }
+                      : {}),
+                    ...(outlineShadow ? { textShadow: outlineShadow } : {}),
                   }}
                   title="Arrastra para mover · Doble clic para editar texto"
-                  className={`absolute max-w-[88%] px-3 py-1.5 rounded-[6px] border shadow-[2px_2px_0px_#07050c] text-center font-bold text-sm leading-snug cursor-move z-20 ${
-                    isSelected
-                      ? "border-[#f0dbff] ring-2 ring-[#d7bdec]"
-                      : "border-[#d7bdec]/40"
+                  className={`absolute max-w-[88%] px-3 py-1.5 rounded-[6px] text-center font-bold leading-snug cursor-move z-20 ${
+                    isTransparentBg
+                      ? isSelected
+                        ? "border border-dashed border-[#f0dbff] ring-1 ring-[#d7bdec]"
+                        : "border border-transparent"
+                      : isSelected
+                        ? "border border-[#f0dbff] ring-2 ring-[#d7bdec] shadow-[2px_2px_0px_#07050c]"
+                        : "border border-[#d7bdec]/40 shadow-[2px_2px_0px_#07050c]"
                   }`}
                 >
                   {isEditing ? (

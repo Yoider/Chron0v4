@@ -220,6 +220,16 @@ export async function renderCompositionWithFfmpeg(params: {
         )}':g='val*${opacity.toFixed(2)}':b='val*${opacity.toFixed(2)}'`
       );
     }
+    const transDur = Math.min(0.4, Math.max(0.15, clip.durationSec / 3));
+    if (clip.transitionIn && clip.transitionIn !== "none") {
+      extraFilters.push(`fade=t=in:st=0:d=${transDur.toFixed(2)}`);
+    }
+    if (clip.transitionOut && clip.transitionOut !== "none") {
+      const fadeOutStart = Math.max(0, clip.durationSec - transDur);
+      extraFilters.push(
+        `fade=t=out:st=${fadeOutStart.toFixed(2)}:d=${transDur.toFixed(2)}`
+      );
+    }
     extraFilters.push("format=yuv420p");
 
     filterParts.push(`[${index}:v]${extraFilters.join(",")}[v${index}]`);
@@ -279,10 +289,27 @@ export async function renderCompositionWithFfmpeg(params: {
     const alpha = Math.max(0.05, Math.min(1, txt.opacity ?? 1)).toFixed(2);
     const start = txt.startSec.toFixed(2);
     const end = (txt.startSec + txt.durationSec).toFixed(2);
+
+    const bgRaw = (txt.textBg ?? "#1b082d").trim().toLowerCase();
+    const isTransparentBg =
+      bgRaw === "transparent" || bgRaw === "none" || bgRaw === "";
+    const boxExpr = isTransparentBg
+      ? "box=0"
+      : `box=1:boxcolor=${
+          bgRaw.startsWith("#") ? `${bgRaw.replace("#", "0x")}@0.78` : "0x07050c@0.72"
+        }:boxborderw=14`;
+
+    const strokeW = txt.textStrokeWidth ?? 0;
+    const strokeHex = (txt.textStrokeColor || "#000000").replace("#", "0x");
+    const borderExpr =
+      strokeW > 0
+        ? `:borderw=${Math.max(2, Math.round(strokeW * 2.2))}:bordercolor=${strokeHex}`
+        : "";
+
     filterParts.push(
       `[${currentLabel}]drawtext=text='${escapeDrawtext(
         content
-      )}':fontcolor=${fontColor}:fontsize=${fontSize}:alpha=${alpha}:x=${xExpr}:y=${yExpr}:box=1:boxcolor=0x07050c@0.72:boxborderw=14:enable='between(t,${start},${end})'[${nextLabel}]`
+      )}':fontcolor=${fontColor}:fontsize=${fontSize}:alpha=${alpha}:x=${xExpr}:y=${yExpr}:${boxExpr}${borderExpr}:enable='between(t,${start},${end})'[${nextLabel}]`
     );
     currentLabel = nextLabel;
   });

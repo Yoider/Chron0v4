@@ -101,11 +101,16 @@ const requestSchema = z.object({
 });
 
 const STUDIO_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
   "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
   "gemini-flash-latest",
 ];
+
+function supportsZeroThinkingBudget(model: string): boolean {
+  return model === "gemini-3.5-flash";
+}
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -183,11 +188,22 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
     name: "set_clip_effects",
     description:
-      "Aplica filtro visual, velocidad, volumen o transiciones a un clip del timeline.",
+      "Aplica filtro visual, velocidad, volumen o transiciones (fade, zoom, slide) a un clip concreto o a TODOS los clips de vídeo/imagen en una sola llamada usando applyToAll=true.",
     parameters: {
       type: Type.OBJECT,
       properties: {
-        clipId: { type: Type.STRING },
+        clipId: {
+          type: Type.STRING,
+          description: "ID del clip concreto; omitir o usar applyToAll=true para aplicar a todos los clips de V1",
+        },
+        applyToAll: {
+          type: Type.BOOLEAN,
+          description: "Si es true, aplica las transiciones/filtros a todos los clips de vídeo/imagen del proyecto en una sola operación.",
+        },
+        trackId: {
+          type: Type.STRING,
+          description: "Pista opcional cuando applyToAll=true (V1 u O1).",
+        },
         filter: {
           type: Type.STRING,
           description: "none | dark-fantasy | cinematic-warm | nocturno | bw",
@@ -203,13 +219,53 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
           description: "none | fade | zoom | slide",
         },
       },
-      required: ["clipId"],
+    },
+  },
+  {
+    name: "update_text_style",
+    description:
+      "Modifica el diseño, colores, fondo (incluyendo quitar el fondo con 'transparent'), contorno/borde de las letras, tamaño o posición de un subtítulo o de TODOS los subtítulos existentes en T1.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        clipId: {
+          type: Type.STRING,
+          description: "ID del subtítulo en T1; omitir o usar applyToAll=true para actualizar todos los subtítulos a la vez.",
+        },
+        applyToAll: {
+          type: Type.BOOLEAN,
+          description: "Si es true, aplica el estilo a todos los subtítulos de la pista T1.",
+        },
+        textContent: { type: Type.STRING, description: "Nuevo texto opcional" },
+        textColor: {
+          type: Type.STRING,
+          description: "Color de relleno de las letras en hex (ej. '#ffffff' para blanco)",
+        },
+        textBg: {
+          type: Type.STRING,
+          description: "Color de fondo o 'transparent' para quitar la caja/fondo negro",
+        },
+        textStrokeColor: {
+          type: Type.STRING,
+          description: "Color del contorno/borde exterior de las letras (ej. '#000000' para negro)",
+        },
+        textStrokeWidth: {
+          type: Type.NUMBER,
+          description: "Grosor del contorno en px (0 sin contorno, 3 contorno marcado estilo Reels/TikTok)",
+        },
+        fontSize: { type: Type.NUMBER },
+        yPercent: { type: Type.NUMBER },
+        stylePreset: {
+          type: Type.STRING,
+          description: "outline-white (sin fondo, blanco con borde negro) | reels-bone | dark-fantasy-lilac | minimal-clean",
+        },
+      },
     },
   },
   {
     name: "add_text_overlay",
     description:
-      "Añade un subtítulo o título en la pista T1 del vídeo.",
+      "Añade un subtítulo o título nuevo en la pista T1 del vídeo.",
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -221,9 +277,13 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
           description: "Posición vertical en % (ej. 20 arriba, 50 centro, 78 subtítulos)",
         },
         fontSize: { type: Type.NUMBER },
+        textColor: { type: Type.STRING },
+        textBg: { type: Type.STRING, description: "Color hex o 'transparent'" },
+        textStrokeColor: { type: Type.STRING },
+        textStrokeWidth: { type: Type.NUMBER },
         stylePreset: {
           type: Type.STRING,
-          description: "reels-bone | dark-fantasy-lilac | minimal-clean",
+          description: "outline-white | reels-bone | dark-fantasy-lilac | minimal-clean",
         },
       },
       required: ["text"],
@@ -242,7 +302,7 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         },
         captionPreset: {
           type: Type.STRING,
-          description: "reels-bone | dark-fantasy-lilac | minimal-clean",
+          description: "outline-white | reels-bone | dark-fantasy-lilac | minimal-clean",
         },
       },
     },
@@ -871,7 +931,6 @@ ${
       let lastErr: unknown = null;
       for (const model of STUDIO_MODELS) {
         try {
-          const is25 = model.startsWith("gemini-2.5");
           return await withTimeout(
             ai.models.generateContent({
               model,
@@ -879,17 +938,21 @@ ${
               config: {
                 systemInstruction,
                 tools: [{ functionDeclarations: STUDIO_TOOL_DECLARATIONS }],
-                ...(is25
+                ...(supportsZeroThinkingBudget(model)
                   ? { thinkingConfig: { thinkingBudget: 0 } }
                   : {}),
               },
             }),
-            22_000,
+            30_000,
             `Copilot (${model})`
           );
         } catch (err) {
           lastErr = err;
           const msg = err instanceof Error ? err.message : String(err);
+          console.warn("[studio/ai] model fallback", {
+            model,
+            err: msg.slice(0, 180),
+          });
           if (
             !/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|Timeout)/i.test(
               msg
@@ -995,7 +1058,9 @@ ${
         } else if (name === "set_clip_effects") {
           const res = applyStudioOperation(workingComp, {
             type: "set_clip_effects",
-            clipId: String(args.clipId ?? ""),
+            clipId: typeof args.clipId === "string" && args.clipId.trim() ? args.clipId.trim() : undefined,
+            applyToAll: typeof args.applyToAll === "boolean" ? args.applyToAll : undefined,
+            trackId: args.trackId as StudioTrackId | undefined,
             filter: args.filter as StudioFilterPreset | undefined,
             speed: typeof args.speed === "number" ? args.speed : undefined,
             volume: typeof args.volume === "number" ? args.volume : undefined,
@@ -1011,6 +1076,31 @@ ${
             })
           );
           resultMsg = res.appliedLabels.join("; ") || "Efectos actualizados";
+        } else if (name === "update_text_style") {
+          const res = applyStudioOperation(workingComp, {
+            type: "update_text_style",
+            clipId: typeof args.clipId === "string" && args.clipId.trim() ? args.clipId.trim() : undefined,
+            applyToAll: typeof args.applyToAll === "boolean" ? args.applyToAll : undefined,
+            textContent: typeof args.textContent === "string" ? args.textContent : undefined,
+            textColor: typeof args.textColor === "string" ? args.textColor : undefined,
+            textBg: typeof args.textBg === "string" ? args.textBg : undefined,
+            textStrokeColor:
+              typeof args.textStrokeColor === "string" ? args.textStrokeColor : undefined,
+            textStrokeWidth:
+              typeof args.textStrokeWidth === "number" ? args.textStrokeWidth : undefined,
+            fontSize: typeof args.fontSize === "number" ? args.fontSize : undefined,
+            yPercent: typeof args.yPercent === "number" ? args.yPercent : undefined,
+            stylePreset: args.stylePreset as CaptionPreset | undefined,
+          });
+          workingComp = res.composition;
+          res.appliedLabels.forEach((label, idx) =>
+            executedOps.push({
+              id: `${Date.now()}_${executedOps.length}_${idx}`,
+              label,
+              clipIds: res.affectedClipIds,
+            })
+          );
+          resultMsg = res.appliedLabels.join("; ") || "Subtítulos actualizados";
         } else if (name === "add_text_overlay") {
           const res = applyStudioOperation(workingComp, {
             type: "add_text_overlay",
@@ -1025,6 +1115,12 @@ ${
               typeof args.yPercent === "number" ? args.yPercent : undefined,
             fontSize:
               typeof args.fontSize === "number" ? args.fontSize : undefined,
+            textColor: typeof args.textColor === "string" ? args.textColor : undefined,
+            textBg: typeof args.textBg === "string" ? args.textBg : undefined,
+            textStrokeColor:
+              typeof args.textStrokeColor === "string" ? args.textStrokeColor : undefined,
+            textStrokeWidth:
+              typeof args.textStrokeWidth === "number" ? args.textStrokeWidth : undefined,
             stylePreset: args.stylePreset as CaptionPreset | undefined,
           });
           workingComp = res.composition;

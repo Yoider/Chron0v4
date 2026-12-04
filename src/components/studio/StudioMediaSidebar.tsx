@@ -1226,13 +1226,125 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                       </span>
                       <input
                         type="color"
-                        value={selectedClip.textColor ?? "#d7bdec"}
+                        value={
+                          selectedClip.textColor?.startsWith("#")
+                            ? selectedClip.textColor
+                            : "#ffffff"
+                        }
                         onChange={(e) =>
                           onUpdateSelectedClip({
                             textColor: e.target.value,
                           })
                         }
                         className="w-full h-[30px] mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-1 py-0.5 cursor-pointer"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="space-y-2 pt-1 border-t border-[#4a454d]/60">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onUpdateSelectedClip({
+                          textBg: "transparent",
+                          textColor: "#ffffff",
+                          textStrokeColor: "#000000",
+                          textStrokeWidth: 3,
+                        })
+                      }
+                      className="w-full py-1 px-2 rounded-[5px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/55 stitch-label-micro uppercase text-[#d7bdec] cursor-pointer"
+                    >
+                      Sin fondo · Blanco + Borde Negro
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="block">
+                        <span className="stitch-label-micro uppercase text-[#ccc4ce]">
+                          Fondo
+                        </span>
+                        <div className="flex items-center gap-1 mt-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onUpdateSelectedClip({
+                                textBg:
+                                  selectedClip.textBg === "transparent"
+                                    ? "#1b082d"
+                                    : "transparent",
+                              })
+                            }
+                            className={`flex-1 h-[30px] rounded-[6px] border stitch-label-micro uppercase cursor-pointer ${
+                              selectedClip.textBg === "transparent"
+                                ? "bg-[#142029] border-[#38bdf8] text-[#7dd3fc]"
+                                : "bg-[#100d15] border-[#4a454d] text-[#ccc4ce]"
+                            }`}
+                          >
+                            {selectedClip.textBg === "transparent"
+                              ? "Ninguno"
+                              : "Caja"}
+                          </button>
+                          {selectedClip.textBg !== "transparent" && (
+                            <input
+                              type="color"
+                              value={
+                                selectedClip.textBg?.startsWith("#")
+                                  ? selectedClip.textBg
+                                  : "#1b082d"
+                              }
+                              onChange={(e) =>
+                                onUpdateSelectedClip({
+                                  textBg: e.target.value,
+                                })
+                              }
+                              className="w-8 h-[30px] bg-[#100d15] border border-[#4a454d] rounded-[6px] p-0.5 cursor-pointer shrink-0"
+                            />
+                          )}
+                        </div>
+                      </label>
+
+                      <label className="block">
+                        <span className="stitch-label-micro uppercase text-[#ccc4ce]">
+                          Contorno
+                        </span>
+                        <input
+                          type="color"
+                          value={
+                            selectedClip.textStrokeColor?.startsWith("#")
+                              ? selectedClip.textStrokeColor
+                              : "#000000"
+                          }
+                          onChange={(e) =>
+                            onUpdateSelectedClip({
+                              textStrokeColor: e.target.value,
+                              textStrokeWidth:
+                                (selectedClip.textStrokeWidth ?? 0) > 0
+                                  ? selectedClip.textStrokeWidth
+                                  : 3,
+                            })
+                          }
+                          className="w-full h-[30px] mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-1 py-0.5 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+
+                    <label className="block">
+                      <span className="stitch-label-micro uppercase text-[#ccc4ce]">
+                        Grosor contorno ({selectedClip.textStrokeWidth ?? 0}px)
+                      </span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={8}
+                        step={0.5}
+                        value={selectedClip.textStrokeWidth ?? 0}
+                        onChange={(e) =>
+                          onUpdateSelectedClip({
+                            textStrokeWidth: Number(e.target.value),
+                            textStrokeColor:
+                              selectedClip.textStrokeColor || "#000000",
+                          })
+                        }
+                        className="w-full mt-1 accent-[#d7bdec]"
                       />
                     </label>
                   </div>
@@ -1279,25 +1391,46 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                     />
                   </label>
 
-                  <label className="block">
-                    <span className="stitch-label-micro uppercase text-[#ccc4ce]">
-                      Transición entrada
-                    </span>
-                    <select
-                      value={selectedClip.transitionIn}
-                      onChange={(e) =>
-                        onUpdateSelectedClip({
-                          transitionIn: e.target.value as StudioTransition,
-                        })
-                      }
-                      className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2 py-1.5 stitch-body-sm text-[#e7e0ec]"
-                    >
-                      <option value="none">Ninguna</option>
-                      <option value="fade">Fade</option>
-                      <option value="zoom">Zoom</option>
-                      <option value="slide">Slide</option>
-                    </select>
-                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <label className="block">
+                      <span className="stitch-label-micro uppercase text-[#ccc4ce]">
+                        Trans. entrada
+                      </span>
+                      <select
+                        value={selectedClip.transitionIn}
+                        onChange={(e) =>
+                          onUpdateSelectedClip({
+                            transitionIn: e.target.value as StudioTransition,
+                          })
+                        }
+                        className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2 py-1.5 stitch-body-sm text-[#e7e0ec]"
+                      >
+                        <option value="none">Ninguna</option>
+                        <option value="fade">Fade</option>
+                        <option value="zoom">Zoom</option>
+                        <option value="slide">Slide</option>
+                      </select>
+                    </label>
+                    <label className="block">
+                      <span className="stitch-label-micro uppercase text-[#ccc4ce]">
+                        Trans. salida
+                      </span>
+                      <select
+                        value={selectedClip.transitionOut}
+                        onChange={(e) =>
+                          onUpdateSelectedClip({
+                            transitionOut: e.target.value as StudioTransition,
+                          })
+                        }
+                        className="w-full mt-1 bg-[#100d15] border border-[#4a454d] rounded-[6px] px-2 py-1.5 stitch-body-sm text-[#e7e0ec]"
+                      >
+                        <option value="none">Ninguna</option>
+                        <option value="fade">Fade</option>
+                        <option value="zoom">Zoom</option>
+                        <option value="slide">Slide</option>
+                      </select>
+                    </label>
+                  </div>
 
                   <label className="block">
                     <span className="stitch-label-micro uppercase text-[#ccc4ce]">

@@ -42,6 +42,7 @@ export const captionPresetSchema = z.enum([
   "reels-bone",
   "dark-fantasy-lilac",
   "minimal-clean",
+  "outline-white",
 ]);
 export type CaptionPreset = z.infer<typeof captionPresetSchema>;
 
@@ -66,6 +67,8 @@ export const studioClipSchema = z.object({
   fontSize: z.number().min(14).max(120).optional(),
   textColor: z.string().optional(),
   textBg: z.string().optional(),
+  textStrokeColor: z.string().optional(),
+  textStrokeWidth: z.number().min(0).max(12).optional(),
   xPercent: z.number().min(-50).max(150).optional(),
   yPercent: z.number().min(-50).max(150).optional(),
   scale: z.number().min(0.15).max(3.5).optional(),
@@ -334,7 +337,9 @@ export type StudioOperation =
     }
   | {
       type: "set_clip_effects";
-      clipId: string;
+      clipId?: string;
+      applyToAll?: boolean;
+      trackId?: StudioTrackId;
       filter?: StudioFilterPreset;
       speed?: number;
       volume?: number;
@@ -345,6 +350,19 @@ export type StudioOperation =
       transitionOut?: StudioTransition;
     }
   | {
+      type: "update_text_style";
+      clipId?: string;
+      applyToAll?: boolean;
+      textContent?: string;
+      fontSize?: number;
+      textColor?: string;
+      textBg?: string;
+      textStrokeColor?: string;
+      textStrokeWidth?: number;
+      yPercent?: number;
+      stylePreset?: CaptionPreset;
+    }
+  | {
       type: "add_text_overlay";
       text: string;
       startSec?: number;
@@ -352,6 +370,10 @@ export type StudioOperation =
       yPercent?: number;
       fontSize?: number;
       stylePreset?: CaptionPreset;
+      textColor?: string;
+      textBg?: string;
+      textStrokeColor?: string;
+      textStrokeWidth?: number;
     }
   | {
       type: "apply_brandboard_style";
@@ -414,16 +436,38 @@ export function cloneComposition(comp: StudioComposition): StudioComposition {
 export function getPresetTextColors(
   preset: CaptionPreset,
   brand: StudioBrandStyle
-): { textColor: string; textBg: string } {
+): {
+  textColor: string;
+  textBg: string;
+  textStrokeColor?: string;
+  textStrokeWidth?: number;
+} {
+  if (preset === "outline-white") {
+    return {
+      textColor: "#ffffff",
+      textBg: "transparent",
+      textStrokeColor: "#000000",
+      textStrokeWidth: 3,
+    };
+  }
   if (preset === "reels-bone") {
-    return { textColor: "#161109", textBg: brand.tertiaryColor || "#d1c5b6" };
+    return {
+      textColor: "#161109",
+      textBg: brand.tertiaryColor || "#d1c5b6",
+      textStrokeWidth: 0,
+    };
   }
   if (preset === "minimal-clean") {
-    return { textColor: "#e7e0ec", textBg: "rgba(7, 5, 12, 0.72)" };
+    return {
+      textColor: "#e7e0ec",
+      textBg: "rgba(7, 5, 12, 0.72)",
+      textStrokeWidth: 0,
+    };
   }
   return {
     textColor: brand.accentColor || "#d7bdec",
     textBg: brand.primaryColor || "#1b082d",
+    textStrokeWidth: 0,
   };
 }
 
@@ -541,9 +585,20 @@ export function applyStudioOperation(
     }
 
     case "set_clip_effects": {
-      for (const tr of comp.tracks) {
-        const clip = tr.clips.find((c) => c.id === op.clipId);
-        if (clip) {
+      const targetTracks = op.trackId
+        ? comp.tracks.filter((tr) => tr.id === op.trackId)
+        : op.applyToAll
+          ? comp.tracks.filter((tr) => tr.id === "V1" || tr.id === "O1")
+          : comp.tracks;
+      const shouldUpdateAll = Boolean(op.applyToAll || !op.clipId);
+      let updatedCount = 0;
+
+      for (const tr of targetTracks) {
+        for (const clip of tr.clips) {
+          if (!shouldUpdateAll && clip.id !== op.clipId) continue;
+          if (shouldUpdateAll && clip.kind !== "video" && clip.kind !== "image") {
+            continue;
+          }
           if (op.filter !== undefined) clip.filter = op.filter;
           if (op.speed !== undefined) clip.speed = Math.min(2.5, Math.max(0.5, op.speed));
           if (op.volume !== undefined) clip.volume = Math.min(1, Math.max(0, op.volume));
@@ -553,8 +608,69 @@ export function applyStudioOperation(
           if (op.transitionIn !== undefined) clip.transitionIn = op.transitionIn;
           if (op.transitionOut !== undefined) clip.transitionOut = op.transitionOut;
           affectedClipIds.push(clip.id);
-          appliedLabels.push(`Actualizados efectos en "${clip.label}"`);
-          break;
+          updatedCount += 1;
+          if (!shouldUpdateAll) break;
+        }
+        if (!shouldUpdateAll && updatedCount > 0) break;
+      }
+
+      if (updatedCount > 0) {
+        appliedLabels.push(
+          shouldUpdateAll
+            ? `Efectos/transiciones aplicados a ${updatedCount} clip(s)`
+            : `Actualizados efectos en 1 clip`
+        );
+      }
+      break;
+    }
+
+    case "update_text_style": {
+      const tTrack = comp.tracks.find((tr) => tr.id === "T1");
+      if (tTrack) {
+        const presetColors = op.stylePreset
+          ? getPresetTextColors(op.stylePreset, comp.brandStyle)
+          : null;
+        if (op.stylePreset) {
+          comp.brandStyle.captionPreset = op.stylePreset;
+        }
+        const shouldUpdateAll = Boolean(op.applyToAll || !op.clipId);
+        let updatedCount = 0;
+
+        for (const clip of tTrack.clips) {
+          if (!shouldUpdateAll && clip.id !== op.clipId) continue;
+          if (presetColors) {
+            clip.textColor = presetColors.textColor;
+            clip.textBg = presetColors.textBg;
+            clip.textStrokeColor = presetColors.textStrokeColor;
+            clip.textStrokeWidth = presetColors.textStrokeWidth;
+          }
+          if (op.textContent !== undefined) {
+            clip.textContent = op.textContent;
+            clip.label = op.textContent.slice(0, 28) || clip.label;
+          }
+          if (op.fontSize !== undefined) {
+            clip.fontSize = Math.min(120, Math.max(14, Math.round(op.fontSize)));
+          }
+          if (op.textColor !== undefined) clip.textColor = op.textColor;
+          if (op.textBg !== undefined) clip.textBg = op.textBg;
+          if (op.textStrokeColor !== undefined) {
+            clip.textStrokeColor = op.textStrokeColor;
+          }
+          if (op.textStrokeWidth !== undefined) {
+            clip.textStrokeWidth = Math.min(12, Math.max(0, op.textStrokeWidth));
+          }
+          if (op.yPercent !== undefined) {
+            clip.yPercent = Math.min(150, Math.max(-50, op.yPercent));
+          }
+          affectedClipIds.push(clip.id);
+          updatedCount += 1;
+          if (!shouldUpdateAll) break;
+        }
+
+        if (updatedCount > 0) {
+          appliedLabels.push(
+            `Estilo de subtítulos actualizado (${updatedCount} clip${updatedCount === 1 ? "" : "s"})`
+          );
         }
       }
       break;
@@ -588,8 +704,10 @@ export function applyStudioOperation(
           transitionOut: "fade",
           textContent: op.text,
           fontSize: op.fontSize ?? 34,
-          textColor: colors.textColor,
-          textBg: colors.textBg,
+          textColor: op.textColor ?? colors.textColor,
+          textBg: op.textBg ?? colors.textBg,
+          textStrokeColor: op.textStrokeColor ?? colors.textStrokeColor,
+          textStrokeWidth: op.textStrokeWidth ?? colors.textStrokeWidth,
           yPercent: op.yPercent ?? 76,
         };
         tTrack.clips.push(clip);
@@ -618,6 +736,8 @@ export function applyStudioOperation(
           } else if (clip.kind === "text") {
             clip.textColor = colors.textColor;
             clip.textBg = colors.textBg;
+            clip.textStrokeColor = colors.textStrokeColor;
+            clip.textStrokeWidth = colors.textStrokeWidth;
             affectedClipIds.push(clip.id);
           }
         }

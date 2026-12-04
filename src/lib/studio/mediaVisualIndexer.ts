@@ -47,7 +47,16 @@ const VALID_ROLES = new Set<AssetSuggestedRole>([
   "transition",
 ]);
 
-const INDEXER_MODELS = ["gemini-2.5-flash", "gemini-2.0-flash"];
+const INDEXER_MODELS = [
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
+];
+
+function supportsZeroThinkingBudget(model: string): boolean {
+  return model === "gemini-3.5-flash";
+}
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -289,14 +298,15 @@ Devuelve ÚNICAMENTE un JSON array válido con este formato estricto:
     let rows: Array<Record<string, unknown>> = [];
     for (const model of INDEXER_MODELS) {
       try {
-        const is25 = model.startsWith("gemini-2.5");
         const response = await withTimeout(
           ai.models.generateContent({
             model,
             contents: [{ role: "user", parts }],
             config: {
               responseMimeType: "application/json",
-              ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              ...(supportsZeroThinkingBudget(model)
+                ? { thinkingConfig: { thinkingBudget: 0 } }
+                : {}),
             },
           }),
           25_000,

@@ -82,10 +82,15 @@ const VALID_CATEGORIES = new Set<ReferenceTraitCategory>([
 ]);
 
 const GEMINI_MULTIMODAL_MODELS = [
-  "gemini-2.5-flash",
-  "gemini-2.0-flash",
-  "gemini-flash-latest",
+  "gemini-3.5-flash",
+  "gemini-3.5-flash-lite",
+  "gemini-flash-lite-latest",
+  "gemini-3.8-flash",
 ];
+
+function supportsZeroThinkingBudget(model: string): boolean {
+  return model === "gemini-3.5-flash";
+}
 
 function withTimeout<T>(
   promise: Promise<T>,
@@ -475,12 +480,13 @@ Genera entre 6 y 8 traits cubriendo recortes ("cuts"), tipografía ("typography"
 
     for (const model of GEMINI_MULTIMODAL_MODELS) {
       try {
-        const is25 = model.startsWith("gemini-2.5");
         const response = await withTimeout(
           ai.models.generateContent({
             model,
             contents: [{ role: "user", parts }],
-            config: is25 ? { thinkingConfig: { thinkingBudget: 0 } } : undefined,
+            config: supportsZeroThinkingBudget(model)
+              ? { thinkingConfig: { thinkingBudget: 0 } }
+              : undefined,
           }),
           30_000,
           `AnalyzeRef (${model})`
@@ -560,14 +566,15 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta (todo en esp
 
     for (const model of models) {
       try {
-        const is25 = model.startsWith("gemini-2.5");
         const response = await withTimeout(
           ai.models.generateContent({
             model,
             contents: [{ role: "user", parts: [{ text: prompt }] }],
             config: {
               ...(useSearchGrounding ? { tools: [{ googleSearch: {} }] } : {}),
-              ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+              ...(supportsZeroThinkingBudget(model)
+                ? { thinkingConfig: { thinkingBudget: 0 } }
+                : {}),
             },
           }),
           18_000,
