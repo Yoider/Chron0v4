@@ -649,6 +649,8 @@ model ContentAsset {
   storagePath    String
   uploadedBy     String         @default("Yoider")
   caption        String?
+  aiSummary      String?        @db.Text
+  aiMetaJson     String?        @db.Text
   trashedAt      DateTime?
   createdAt      DateTime       @default(now())
 

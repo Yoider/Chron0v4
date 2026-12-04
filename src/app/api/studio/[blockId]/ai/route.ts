@@ -39,6 +39,16 @@ import {
   serializeReferenceVideoRecord,
   type ViralTrendBrief,
 } from "@/lib/studio/referenceVideoAnalyzer";
+import {
+  indexRootBlockAssetsWithGemini,
+  parseAssetVisualMeta,
+} from "@/lib/studio/mediaVisualIndexer";
+
+export interface GrillSceneOptionItem {
+  label: string;
+  assetId?: string;
+  visualNote?: string;
+}
 
 export interface GrillSceneProposal {
   sceneIndex: number;
@@ -50,6 +60,7 @@ export interface GrillSceneProposal {
   proposedVisual: string;
   suggestedAssetIds: string[];
   options: string[];
+  optionItems?: GrillSceneOptionItem[];
   question: string;
   referenceTag?: string;
   trendSource?: string;
@@ -505,6 +516,29 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
           items: { type: Type.STRING },
           description: "2-3 enfoques alternativos rápidos para que el usuario elija con 1 clic",
         },
+        optionItems: {
+          type: Type.ARRAY,
+          description:
+            "Opciones visuales vinculadas a archivos reales (assetId) de Raíz del bloque para mostrar miniaturas seleccionables.",
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              label: {
+                type: Type.STRING,
+                description: "Nombre corto de la opción (ej. Opción A: Macro empanada dorada)",
+              },
+              assetId: {
+                type: Type.STRING,
+                description: "ID real del ContentAsset de Raíz del bloque",
+              },
+              visualNote: {
+                type: Type.STRING,
+                description: "Qué aporta exactamente esa toma o archivo a la escena",
+              },
+            },
+            required: ["label"],
+          },
+        },
         question: {
           type: Type.STRING,
           description: "Pregunta concreta de grill-me al usuario sobre esta escena",
@@ -523,6 +557,20 @@ const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         "options",
         "question",
       ],
+    },
+  },
+  {
+    name: "index_root_media",
+    description:
+      "Escanea e indexa visualmente (qué plato/producto, tipo de plano, rol ideal y puntuación) los archivos activos en Raíz del bloque para elegir tomas reales con precisión.",
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        maxAssets: {
+          type: Type.NUMBER,
+          description: "Máximo de archivos nuevos a analizar en este lote (default 16)",
+        },
+      },
     },
   },
   {
@@ -658,6 +706,78 @@ export async function POST(req: NextRequest, context: RouteContext) {
     let trendBrief: ViralTrendBrief | null = null;
     let grillProposal: GrillSceneProposal | null = null;
 
+    // Auto-index a distributed batch of Raíz del bloque thumbnails when planning scenes / grill-me
+    const wantsVisualContext =
+      /(grill-me|director|escena|empanad|reel|montaje|indexa|analiza.*(archivo|foto|video|raiz|medios))/i.test(
+        body.prompt
+      );
+    let lastIndexInfo = "";
+    if (wantsVisualContext) {
+      try {
+        const idxStats = await indexRootBlockAssetsWithGemini({
+          blockId: block.id,
+          clientId: block.clientId,
+          apiKey,
+          maxAssets: 16,
+        });
+        if (idxStats.indexedNow > 0) {
+          lastIndexInfo = `Indexados ahora ${idxStats.indexedNow} archivos nuevos de Raíz del bloque (${idxStats.alreadyIndexed}/${idxStats.totalRoot} con índice visual).`;
+        }
+      } catch {
+        // Non-fatal fallback to filename catalog
+      }
+    }
+
+    const loadRootVisualCatalog = async (): Promise<string> => {
+      const rootRows = await prisma.contentAsset.findMany({
+        where: {
+          contentBlockId: block.id,
+          clientId: block.clientId,
+          folderId: null,
+          trashedAt: null,
+          mediaKind: { in: ["PHOTO", "VIDEO"] },
+        },
+        select: {
+          id: true,
+          fileName: true,
+          mediaKind: true,
+          aiSummary: true,
+          aiMetaJson: true,
+          caption: true,
+          sizeBytes: true,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      const enriched = rootRows.map((a) => {
+        const meta = parseAssetVisualMeta(a.aiMetaJson);
+        return { a, meta, score: meta?.visualScore ?? (a.mediaKind === "VIDEO" ? 5 : 2) };
+      });
+      enriched.sort((x, y) => {
+        const xIdx = x.a.aiSummary ? 1 : 0;
+        const yIdx = y.a.aiSummary ? 1 : 0;
+        if (xIdx !== yIdx) return yIdx - xIdx;
+        return y.score - x.score;
+      });
+
+      return enriched
+        .slice(0, 75)
+        .map(({ a, meta }) => {
+          if (a.aiSummary && meta) {
+            return `* [${a.id}] ${a.fileName} (${a.mediaKind}) -> "${a.aiSummary}" | plano=${meta.shotType} | rol=${meta.suggestedRole} | score=${meta.visualScore}/10`;
+          }
+          return `* [${a.id}] ${a.fileName} (${a.mediaKind}, ${Math.round(
+            a.sizeBytes / 1024
+          )} KB${a.caption ? `, nota: ${a.caption}` : ", pendiente de índice visual"})`;
+        })
+        .join("\n");
+    };
+
+    const rootVisualCatalog = await loadRootVisualCatalog();
+    const subfolderAssets = serializedBlock.assets
+      .filter((a) => a.folderId !== null)
+      .slice(0, 35);
+
     const activeReferences = (
       await prisma.clientReferenceVideo.findMany({
         where: { clientId: block.clientId, isActive: true },
@@ -702,35 +822,40 @@ Reglas estrictas:
 - Para eliminar o enviar a Papelera: NUNCA borres directamente; llama siempre a \`propose_trash_assets\` indicando los IDs exactos y confirmando al usuario cuántas fotos son (la papelera guarda los archivos 7 días).
 - Para Branding / Personalización (colores, tipografía, filtro, pacing, marca de agua): ejecuta \`update_brandboard\` directamente.
 
-MODO DIRECTOR IA (/grill-me) + CEREBRO DE REFERENCIAS + TENDENCIAS:
+MODO DIRECTOR IA (/grill-me) + CEREBRO DE REFERENCIAS + CATÁLOGO VISUAL REAL:
 1. Cuando el usuario pida crear un vídeo viral, analizar tendencias o iniciar un grill-me por escenas:
    - Primero ejecuta \`research_viral_trends\` para investigar el algoritmo y formatos ganadores reales de ese concepto/nicho.
-   - Respeta EXCLUSIVAMENTE los rasgos marcados como ACTIVOS en el Cerebro de Vídeos de Referencia de abajo (recortes, tipografía, zooms, hook, color, audio).
-   - Avanza **escena por escena (1 recorte por turno)** llamando a \`propose_grill_scene\` para que el usuario elija opción, modifique el guión/descripción o apruebe antes de pasar a la siguiente escena. No generes todas las escenas de golpe sin validar cada bloque.
+   - Si el Catálogo Visual Real de Raíz del bloque todavía tiene muchos archivos sin índice visual o el usuario pide escanear más tomas, llama a \`index_root_media\`.
+   - Respeta EXCLUSIVAMENTE los rasgos marcados como ACTIVOS en el Cerebro de Vídeos de Referencia de abajo.
+   - **REGLA OBLIGATORIA DE ESCENAS REALES:** al llamar a \`propose_grill_scene\`, NUNCA inventes planos que no existan en los archivos reales del bloque. Basa las 2-3 opciones (\`optionItems\` y \`options\`) directamente en archivos concretos del **CATÁLOGO VISUAL REAL DE RAÍZ DEL BLOQUE**, incluyendo en cada \`optionItems[i]\` su \`assetId\` real, un \`label\` descriptivo (ej. "Opción A: Macro empanada con ají (IMG_3817.JPG)") y su \`visualNote\`, además de listar esos \`assetId\` en \`suggestedAssetIds\`.
+   - Avanza **escena por escena (1 recorte por turno)** llamando a \`propose_grill_scene\` para que el usuario elija qué toma real usar, modifique el guión/descripción o apruebe antes de pasar a la siguiente escena.
 2. Cuando el usuario apruebe o edite una escena del grill-me:
-   - Llama INMEDIATAMENTE a \`add_script_block\` para guardar ese bloque confirmado en la pista **S1 Guión (IA)** y, si el usuario ya aprobó el plano/archivo, añade también su clip visual en \`V1\` y subtítulo en \`T1\` (aplicando zoom/encuadre con \`transform_clip\` si los rasgos activos lo indican).
+   - Llama INMEDIATAMENTE a \`add_script_block\` para guardar ese bloque confirmado en la pista **S1 Guión (IA)** y, usando el \`assetId\` elegido por el usuario (o el de \`suggestedAssetIds\`), añade también su clip visual en \`V1\` y subtítulo en \`T1\` (aplicando zoom/encuadre con \`transform_clip\` si los rasgos activos lo indican).
    - Luego, si aún faltan escenas según \`totalScenes\` y no era la última, llama a \`propose_grill_scene\` con la siguiente escena (sceneIndex + 1). Si ya es la última escena o el usuario pide terminar y montar el vídeo completo, sincroniza toda la pista \`V1\` + \`O1\` + \`T1\` según los bloques de \`S1\` confirmados.
 
-- Cerebro de Vídeos de Referencia activos:
+${lastIndexInfo ? `- Estado de indexación visual: ${lastIndexInfo}\n` : ""}- Cerebro de Vídeos de Referencia activos:
 ${referencesSummary}
 - Usa ÚNICAMENTE \`assetId\`, \`folderId\` y \`clipId\` reales listados abajo.
 - Composición actual:
 ${JSON.stringify(workingComp)}
 - Subcarpetas existentes:
 ${foldersSummary}
-- Archivos activos en el bloque:
-${serializedBlock.assets
-  .map(
-    (a) =>
-      `* [${a.id}] ${a.fileName} (${a.mediaKind}, carpeta=${a.folderId ?? "raíz"}, ${Math.round(
-        a.sizeBytes / 1024
-      )} KB${a.caption ? `, nota: ${a.caption}` : ""})`
-  )
-  .join("\n")}
+- CATÁLOGO VISUAL REAL DE RAÍZ DEL BLOQUE (priorizado por puntuación e índice visual):
+${rootVisualCatalog || "(Sin archivos en Raíz del bloque)"}
+${
+  subfolderAssets.length > 0
+    ? `- Archivos en subcarpetas:\n${subfolderAssets
+        .map(
+          (a) =>
+            `* [${a.id}] ${a.fileName} (${a.mediaKind}, carpeta=${a.folderId})`
+        )
+        .join("\n")}`
+    : ""
+}
 - Brandboard actual del cliente: ${
       brandboard
         ? `primary=${brandboard.primaryColor}, accent=${brandboard.accentColor}, tertiary=${brandboard.tertiaryColor}, font=${brandboard.fontFamily}, filtro=${brandboard.defaultFilter}, pacing=${brandboard.pacingPreset}, estilo=${brandboard.stylePrompt ?? ""}`
-        : "primary=#1b082d, accent=#d7bdec, tertiary=#d1c5b6, font=Silkscreen, filtro=dark-fantasy, pacing=reels-fast"
+        : "primary=#1b082d, accent=#d7bdec, tertiary=#d1c5b6, font=Silkscreen, filtro=none, pacing=reels-fast"
     }`;
 
     const contents: Content[] = (body.history ?? []).map((h) => ({
@@ -1310,14 +1435,56 @@ ${serializedBlock.assets
             })
           );
           resultMsg = res.appliedLabels.join("; ") || "Bloque S1 actualizado";
+        } else if (name === "index_root_media") {
+          const stats = await indexRootBlockAssetsWithGemini({
+            blockId: block.id,
+            clientId: block.clientId,
+            apiKey,
+            maxAssets:
+              typeof args.maxAssets === "number" ? args.maxAssets : 16,
+          });
+          const refreshedCatalog = await loadRootVisualCatalog();
+          executedOps.push({
+            id: `${Date.now()}_${executedOps.length}_idx`,
+            label: `Medios indexados (${stats.alreadyIndexed}/${stats.totalRoot})`,
+            clipIds: [],
+          });
+          resultMsg = `Indexados ${stats.indexedNow} archivos nuevos (${stats.alreadyIndexed}/${stats.totalRoot} con índice visual). Catálogo actualizado de Raíz del bloque:\n${refreshedCatalog}`;
         } else if (name === "propose_grill_scene") {
+          const rawOptionItems = Array.isArray(args.optionItems)
+            ? args.optionItems
+            : [];
+          const optionItems: GrillSceneOptionItem[] = rawOptionItems
+            .map((raw): GrillSceneOptionItem | null => {
+              if (!raw || typeof raw !== "object") return null;
+              const obj = raw as Record<string, unknown>;
+              const label = String(obj.label ?? "").trim();
+              if (!label) return null;
+              const rawId =
+                typeof obj.assetId === "string" ? obj.assetId.trim() : "";
+              const assetId = rawId && assetById.has(rawId) ? rawId : undefined;
+              const visualNote =
+                typeof obj.visualNote === "string" && obj.visualNote.trim()
+                  ? obj.visualNote.trim().slice(0, 220)
+                  : undefined;
+              return { label: label.slice(0, 140), assetId, visualNote };
+            })
+            .filter((x): x is GrillSceneOptionItem => x !== null)
+            .slice(0, 4);
+
           const rawSuggested = Array.isArray(args.suggestedAssetIds)
             ? args.suggestedAssetIds.map(String)
             : [];
-          const validSuggested = rawSuggested.filter((id) => assetById.has(id));
+          const combinedSuggested = new Set<string>(
+            rawSuggested.filter((id) => assetById.has(id))
+          );
+          for (const opt of optionItems) {
+            if (opt.assetId) combinedSuggested.add(opt.assetId);
+          }
+
           const rawOptions = Array.isArray(args.options)
             ? args.options.map(String).filter(Boolean).slice(0, 4)
-            : [];
+            : optionItems.map((o) => o.label);
 
           grillProposal = {
             sceneIndex: Math.max(1, Number(args.sceneIndex ?? 1)),
@@ -1330,8 +1497,9 @@ ${serializedBlock.assets
             ),
             proposedScript: String(args.proposedScript ?? ""),
             proposedVisual: String(args.proposedVisual ?? ""),
-            suggestedAssetIds: validSuggested,
+            suggestedAssetIds: Array.from(combinedSuggested),
             options: rawOptions,
+            optionItems: optionItems.length > 0 ? optionItems : undefined,
             question: String(
               args.question ?? "¿Apruebas esta escena o quieres ajustar el texto/ritmo?"
             ),
@@ -1350,7 +1518,7 @@ ${serializedBlock.assets
             clipIds: [],
           });
           resultMsg =
-            "Tarjeta interactiva de grill-me mostrada al usuario. NO llames más herramientas en este turno; responde brevemente invitando al usuario a elegir una opción, editar el guión si quiere y pulsar Aprobar escena -> S1.";
+            "Tarjeta interactiva de grill-me mostrada al usuario. NO llames más herramientas en este turno; responde brevemente invitando al usuario a elegir una toma real, editar el guión si quiere y pulsar Aprobar escena -> S1.";
         } else if (name === "transform_clip") {
           const res = applyStudioOperation(workingComp, {
             type: "transform_clip",

@@ -149,11 +149,16 @@ function GrillSceneCard({
     script: string;
     visual: string;
     chosenOption?: string;
+    selectedAssetId?: string;
   }) => void;
 }) {
   const [scriptDraft, setScriptDraft] = useState(proposal.proposedScript);
   const [visualDraft, setVisualDraft] = useState(proposal.proposedVisual);
   const [chosenOption, setChosenOption] = useState<string | undefined>(undefined);
+  const [selectedAssetId, setSelectedAssetId] = useState<string | undefined>(
+    proposal.optionItems?.find((o) => o.assetId)?.assetId ??
+      proposal.suggestedAssetIds[0]
+  );
 
   return (
     <div className="rounded-[6px] bg-[#100d15] border border-[#38bdf8]/50 p-2.5 space-y-2">
@@ -176,50 +181,126 @@ function GrillSceneCard({
         {proposal.question}
       </p>
 
-      {proposal.options.length > 0 && !resolvedLabel && (
-        <div className="flex flex-wrap gap-1">
-          {proposal.options.map((opt) => {
-            const active = chosenOption === opt;
+      {!resolvedLabel &&
+      proposal.optionItems &&
+      proposal.optionItems.length > 0 ? (
+        <div className="space-y-1.5">
+          {proposal.optionItems.map((item, idx) => {
+            const active =
+              chosenOption === item.label ||
+              (item.assetId !== undefined && selectedAssetId === item.assetId);
             return (
               <button
-                key={opt}
+                key={`${item.label}_${idx}`}
                 type="button"
                 disabled={loading}
                 onClick={() => {
-                  setChosenOption(opt);
-                  setVisualDraft((prev) =>
-                    prev.includes(opt) ? prev : `${opt} — ${prev}`.slice(0, 500)
-                  );
+                  setChosenOption(item.label);
+                  if (item.assetId) setSelectedAssetId(item.assetId);
+                  if (item.visualNote) {
+                    setVisualDraft(item.visualNote);
+                  } else {
+                    setVisualDraft((prev) =>
+                      prev.includes(item.label)
+                        ? prev
+                        : `${item.label} — ${prev}`.slice(0, 500)
+                    );
+                  }
                 }}
-                className={`px-2 py-1 rounded-[4px] border stitch-label-micro text-left transition-colors cursor-pointer ${
+                className={`w-full p-1.5 rounded-[5px] border flex items-center gap-2 text-left transition-colors cursor-pointer ${
                   active
-                    ? "bg-[#142029] border-[#38bdf8] text-[#7dd3fc]"
-                    : "bg-[#1d1a23] border-[#4a454d] text-[#ccc4ce] hover:border-[#38bdf8]/60"
+                    ? "bg-[#142029] border-[#38bdf8] ring-1 ring-[#38bdf8]/50"
+                    : "bg-[#1d1a23] border-[#4a454d] hover:border-[#38bdf8]/60"
                 }`}
               >
-                {opt}
+                {item.assetId && (
+                  <div className="w-10 h-10 rounded-[4px] overflow-hidden border border-[#4a454d] shrink-0 bg-[#07050c]">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={thumbUrl(item.assetId)}
+                      alt={item.label}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p
+                    className={`stitch-label-micro leading-snug ${
+                      active ? "text-[#7dd3fc]" : "text-[#e7e0ec]"
+                    }`}
+                  >
+                    {item.label}
+                  </p>
+                  {item.visualNote && (
+                    <p className="stitch-body-sm text-[#ccc4ce] leading-tight mt-0.5 line-clamp-2">
+                      {item.visualNote}
+                    </p>
+                  )}
+                </div>
               </button>
             );
           })}
         </div>
+      ) : (
+        proposal.options.length > 0 &&
+        !resolvedLabel && (
+          <div className="flex flex-wrap gap-1">
+            {proposal.options.map((opt) => {
+              const active = chosenOption === opt;
+              return (
+                <button
+                  key={opt}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => {
+                    setChosenOption(opt);
+                    setVisualDraft((prev) =>
+                      prev.includes(opt) ? prev : `${opt} — ${prev}`.slice(0, 500)
+                    );
+                  }}
+                  className={`px-2 py-1 rounded-[4px] border stitch-label-micro text-left transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[#142029] border-[#38bdf8] text-[#7dd3fc]"
+                      : "bg-[#1d1a23] border-[#4a454d] text-[#ccc4ce] hover:border-[#38bdf8]/60"
+                  }`}
+                >
+                  {opt}
+                </button>
+              );
+            })}
+          </div>
+        )
       )}
 
       {proposal.suggestedAssetIds.length > 0 && (
         <div className="flex items-center gap-1.5 flex-wrap">
-          <span className="stitch-label-micro text-[#9c8bb8]">Planos:</span>
-          {proposal.suggestedAssetIds.slice(0, 4).map((id) => (
-            <div
-              key={id}
-              className="w-8 h-8 rounded-[4px] overflow-hidden border border-[#4a454d]"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={thumbUrl(id)}
-                alt="Plano sugerido"
-                className="w-full h-full object-cover"
-              />
-            </div>
-          ))}
+          <span className="stitch-label-micro text-[#9c8bb8]">
+            Tomas reales:
+          </span>
+          {proposal.suggestedAssetIds.slice(0, 5).map((id) => {
+            const isPicked = selectedAssetId === id;
+            return (
+              <button
+                key={id}
+                type="button"
+                disabled={Boolean(resolvedLabel) || loading}
+                onClick={() => setSelectedAssetId(id)}
+                title="Seleccionar esta toma real para V1"
+                className={`w-9 h-9 rounded-[4px] overflow-hidden border transition-all cursor-pointer ${
+                  isPicked
+                    ? "border-[#38bdf8] ring-2 ring-[#38bdf8]/60 scale-105"
+                    : "border-[#4a454d] opacity-80 hover:opacity-100"
+                }`}
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={thumbUrl(id)}
+                  alt="Toma real"
+                  className="w-full h-full object-cover"
+                />
+              </button>
+            );
+          })}
         </div>
       )}
 
@@ -259,6 +340,7 @@ function GrillSceneCard({
                 script: scriptDraft.trim() || proposal.proposedScript,
                 visual: visualDraft.trim() || proposal.proposedVisual,
                 chosenOption,
+                selectedAssetId,
               })
             }
             className="w-full py-1.5 px-2.5 rounded-[5px] bg-[#38bdf8] text-[#082032] font-semibold stitch-label-micro uppercase cursor-pointer hover:brightness-110 disabled:opacity-50 flex items-center justify-center gap-1.5"
@@ -301,7 +383,12 @@ const QUICK_PROMPTS = [
   {
     label: "Director IA (Grill-me)",
     prompt:
-      "Activa el modo Director IA (/grill-me): primero investiga tendencias en internet para este cliente/concepto con research_viral_trends, combina los rasgos activos de mis vídeos de referencia y propón la escena 1 para validarla hacia la pista S1.",
+      "Activa el modo Director IA (/grill-me): primero investiga tendencias en internet para este cliente/concepto con research_viral_trends, inspecciona el catálogo visual real de Raíz del bloque y los rasgos activos de mis vídeos de referencia, y propón la escena 1 basada en archivos reales para validarla hacia S1.",
+  },
+  {
+    label: "Indexar Medios",
+    prompt:
+      "Ejecuta index_root_media para analizar visualmente hasta 16 archivos nuevos de Raíz del bloque y dime qué tomas reales tenemos disponibles.",
   },
   {
     label: "Tendencias",
@@ -929,13 +1016,19 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   const handleApproveGrillScene = async (
     msgId: string,
     proposal: GrillSceneProposal,
-    edited: { script: string; visual: string; chosenOption?: string }
+    edited: {
+      script: string;
+      visual: string;
+      chosenOption?: string;
+      selectedAssetId?: string;
+    }
   ) => {
     void persistMessageResolution(
       msgId,
       `Escena ${proposal.sceneIndex}/${proposal.totalScenes} aprobada hacia pista S1.`
     );
 
+    const chosenId = edited.selectedAssetId || proposal.suggestedAssetIds[0];
     const isLast = proposal.sceneIndex >= proposal.totalScenes;
     const prompt = `APRUEBO Escena ${proposal.sceneIndex}/${proposal.totalScenes} ("${
       proposal.title
@@ -944,19 +1037,21 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
 - Dirección visual / recorte final: "${edited.visual}"${
       edited.chosenOption ? `\n- Opción elegida: ${edited.chosenOption}` : ""
     }${
-      proposal.suggestedAssetIds.length > 0
-        ? `\n- Archivos sugeridos: ${proposal.suggestedAssetIds.join(", ")}`
-        : ""
+      chosenId
+        ? `\n- Archivo elegido obligatorio para V1: ${chosenId}`
+        : proposal.suggestedAssetIds.length > 0
+          ? `\n- Archivos sugeridos: ${proposal.suggestedAssetIds.join(", ")}`
+          : ""
     }
 
 Ejecuta add_script_block en S1 con estos datos exactos${
-      proposal.suggestedAssetIds.length > 0
-        ? ", coloca su clip correspondiente en V1 (y subtítulo T1 si hay copy)"
+      chosenId
+        ? `, añade el clip ${chosenId} a la pista V1 con duración ${proposal.durationSec}s (y subtítulo T1 si hay copy)`
         : ""
     } y ${
       isLast
         ? "monta/sincroniza los clips finales en V1 y T1 según el guión S1 completo."
-        : `propón ahora la Escena ${proposal.sceneIndex + 1}/${proposal.totalScenes} llamando a propose_grill_scene.`
+        : `propón ahora la Escena ${proposal.sceneIndex + 1}/${proposal.totalScenes} llamando a propose_grill_scene usando tomas reales de Raíz del bloque.`
     }`;
 
     await sendPrompt(prompt);
@@ -1126,7 +1221,9 @@ Ejecuta add_script_block en S1 con estos datos exactos${
             disabled={loading}
             onClick={() => void sendPrompt(qp.prompt)}
             className={`px-2 py-1 rounded-[5px] border stitch-data-mono transition-colors cursor-pointer disabled:opacity-50 ${
-              qp.label.startsWith("Director IA") || qp.label === "Tendencias"
+              qp.label.startsWith("Director IA") ||
+              qp.label === "Tendencias" ||
+              qp.label === "Indexar Medios"
                 ? "bg-[#142029] hover:bg-[#1a2c38] border-[#38bdf8]/45 text-[#7dd3fc]"
                 : "bg-[#211e27] hover:bg-[#1b082d] border-[#4a454d] text-[#d2c1d6] hover:text-[#d7bdec]"
             }`}
