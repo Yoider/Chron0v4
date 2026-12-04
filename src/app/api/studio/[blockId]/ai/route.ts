@@ -76,6 +76,7 @@ interface RouteContext {
 const requestSchema = z.object({
   prompt: z.string().trim().min(1).max(2000),
   projectId: z.string().optional(),
+  threadId: z.string().optional(),
   composition: studioCompositionSchema,
   history: z
     .array(
@@ -589,6 +590,58 @@ export async function POST(req: NextRequest, context: RouteContext) {
         { status: 500 }
       );
     }
+
+    // Resolve or create persistent StudioChatThread for this block/project
+    let activeThread = body.threadId
+      ? await prisma.studioChatThread.findFirst({
+          where: { id: body.threadId, contentBlockId: block.id },
+        })
+      : null;
+
+    if (!activeThread) {
+      activeThread = await prisma.studioChatThread.findFirst({
+        where: {
+          contentBlockId: block.id,
+          ...(body.projectId ? { videoProjectId: body.projectId } : {}),
+        },
+        orderBy: [{ isDefault: "desc" }, { updatedAt: "desc" }],
+      });
+    }
+
+    if (!activeThread) {
+      activeThread = await prisma.studioChatThread.create({
+        data: {
+          contentBlockId: block.id,
+          videoProjectId: body.projectId || null,
+          title: "Principal",
+          isDefault: true,
+          createdBy: access.actorName || "Yoider",
+        },
+      });
+    }
+
+    let resolvedThreadTitle = activeThread.title;
+    if (!activeThread.isDefault && activeThread.title === "Micro-chat") {
+      const compactTitle = body.prompt
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 42);
+      if (compactTitle) {
+        resolvedThreadTitle = compactTitle;
+        await prisma.studioChatThread.update({
+          where: { id: activeThread.id },
+          data: { title: resolvedThreadTitle },
+        });
+      }
+    }
+
+    const persistedUserMsg = await prisma.studioChatMessage.create({
+      data: {
+        threadId: activeThread.id,
+        role: "user",
+        text: body.prompt,
+      },
+    });
 
     const serializedBlock = serializeBlock(block);
     const brandboard = await prisma.clientBrandboard.findUnique({
@@ -1402,9 +1455,35 @@ ${serializedBlock.assets
       }
     }
 
+    const assistantMeta = {
+      operations: executedOps,
+      ...(cullingProposal ? { cullingProposal } : {}),
+      ...(trashProposal ? { trashProposal } : {}),
+      ...(trendBrief ? { trendBrief } : {}),
+      ...(grillProposal ? { grillProposal } : {}),
+    };
+
+    const persistedAssistantMsg = await prisma.studioChatMessage.create({
+      data: {
+        threadId: activeThread.id,
+        role: "assistant",
+        text: finalText,
+        metaJson: JSON.stringify(assistantMeta),
+      },
+    });
+
+    await prisma.studioChatThread.update({
+      where: { id: activeThread.id },
+      data: { updatedAt: new Date() },
+    });
+
     return NextResponse.json({
       success: true,
       data: {
+        threadId: activeThread.id,
+        threadTitle: resolvedThreadTitle,
+        userMessageId: persistedUserMsg.id,
+        assistantMessageId: persistedAssistantMsg.id,
         reply: finalText,
         composition: workingComp,
         operations: executedOps,

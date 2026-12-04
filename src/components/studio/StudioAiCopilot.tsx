@@ -13,6 +13,10 @@ import type {
   ViralTrendBrief,
 } from "@/lib/studio/referenceVideoAnalyzer";
 import type { GrillSceneProposal } from "@/app/api/studio/[blockId]/ai/route";
+import type { StudioChatThreadDto } from "@/app/api/studio/[blockId]/threads/route";
+
+const WELCOME_MSG_BASE =
+  "Soy tu Copiloto IA de Chron_0V4 Studio. Sube vídeos de referencia arriba para extraer sus recortes, tipografías y zooms, analiza tendencias virales o inicia Director IA (Grill-me) para crear tu guión en S1 escena por escena.";
 
 export interface CopilotOperationBadge {
   id: string;
@@ -340,11 +344,16 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   onTrashAssets,
   onMoveAssets,
 }) => {
+  const [threads, setThreads] = useState<StudioChatThreadDto[]>([]);
+  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
+  const [loadingThreads, setLoadingThreads] = useState(true);
+  const [renamingThread, setRenamingThread] = useState(false);
+  const [renameDraft, setRenameDraft] = useState("");
   const [messages, setMessages] = useState<StudioChatMessage[]>([
     {
       id: "welcome",
       role: "assistant",
-      text: "Soy tu Copiloto IA de Chron_0V4 Studio. Sube vídeos de referencia arriba para extraer sus recortes, tipografías y zooms, analiza tendencias virales o inicia Director IA (Grill-me) para crear tu guión en S1 escena por escena.",
+      text: WELCOME_MSG_BASE,
     },
   ]);
   const [input, setInput] = useState("");
@@ -370,6 +379,191 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   const studioQuery = shareToken
     ? `?shareToken=${encodeURIComponent(shareToken)}`
     : "";
+
+  const mapThreadMessages = (
+    thread: StudioChatThreadDto
+  ): StudioChatMessage[] => {
+    if (!thread.messages || thread.messages.length === 0) {
+      return [
+        {
+          id: "welcome",
+          role: "assistant",
+          text: thread.isDefault
+            ? WELCOME_MSG_BASE
+            : `Micro-chat "${thread.title}". El contexto del timeline, carpetas y Cerebro de Referencias sigue compartido con tu proyecto.`,
+        },
+      ];
+    }
+    return thread.messages.map((m) => ({
+      id: m.id,
+      role: m.role,
+      text: m.text,
+      operations: m.meta?.operations,
+      cullingProposal: (m.meta?.cullingProposal as CullingProposal | null) ?? null,
+      trashProposal: (m.meta?.trashProposal as TrashProposal | null) ?? null,
+      trendBrief: (m.meta?.trendBrief as ViralTrendBrief | null) ?? null,
+      grillProposal: (m.meta?.grillProposal as GrillSceneProposal | null) ?? null,
+      resolvedActionLabel: m.meta?.resolvedActionLabel,
+    }));
+  };
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadThreads = async () => {
+      setLoadingThreads(true);
+      try {
+        const qs = new URLSearchParams();
+        if (projectId) qs.set("projectId", projectId);
+        if (shareToken) qs.set("shareToken", shareToken);
+        const res = await fetch(
+          `/api/studio/${blockId}/threads?${qs.toString()}`
+        );
+        const json = (await res.json()) as {
+          success?: boolean;
+          data?: StudioChatThreadDto[];
+        };
+        if (!cancelled && res.ok && json.success && Array.isArray(json.data)) {
+          setThreads(json.data);
+          const initial =
+            json.data.find((t) => t.isDefault) ?? json.data[0] ?? null;
+          if (initial) {
+            setActiveThreadId(initial.id);
+            setMessages(mapThreadMessages(initial));
+          }
+        }
+      } catch {
+        // fallback silently to in-memory welcome
+      } finally {
+        if (!cancelled) setLoadingThreads(false);
+      }
+    };
+    void loadThreads();
+    return () => {
+      cancelled = true;
+    };
+  }, [blockId, projectId, shareToken]);
+
+  const handleSelectThread = (threadId: string) => {
+    const found = threads.find((t) => t.id === threadId);
+    if (!found) return;
+    setActiveThreadId(found.id);
+    setMessages(mapThreadMessages(found));
+    setConfirmingMsgId(null);
+    setRenamingThread(false);
+  };
+
+  const handleCreateMicroChat = async () => {
+    if (loading || loadingThreads) return;
+    try {
+      const res = await fetch(`/api/studio/${blockId}/threads${studioQuery}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ projectId }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: StudioChatThreadDto;
+      };
+      if (res.ok && json.success && json.data) {
+        setThreads((prev) => [json.data!, ...prev]);
+        setActiveThreadId(json.data.id);
+        setMessages(mapThreadMessages(json.data));
+        setRenamingThread(false);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleRenameThread = async () => {
+    const cleanTitle = renameDraft.trim();
+    if (!activeThreadId || !cleanTitle) {
+      setRenamingThread(false);
+      return;
+    }
+    try {
+      const res = await fetch(`/api/studio/${blockId}/threads${studioQuery}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadId: activeThreadId, title: cleanTitle }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: StudioChatThreadDto;
+      };
+      if (res.ok && json.success && json.data) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === activeThreadId ? json.data! : t))
+        );
+      }
+    } finally {
+      setRenamingThread(false);
+    }
+  };
+
+  const handleDeleteMicroChat = async (threadId: string) => {
+    const target = threads.find((t) => t.id === threadId);
+    if (!target || target.isDefault) return;
+    try {
+      const qs = new URLSearchParams({ threadId });
+      if (shareToken) qs.set("shareToken", shareToken);
+      const res = await fetch(
+        `/api/studio/${blockId}/threads?${qs.toString()}`,
+        { method: "DELETE" }
+      );
+      if (res.ok) {
+        const remaining = threads.filter((t) => t.id !== threadId);
+        setThreads(remaining);
+        if (activeThreadId === threadId) {
+          const fallback =
+            remaining.find((t) => t.isDefault) ?? remaining[0] ?? null;
+          if (fallback) {
+            setActiveThreadId(fallback.id);
+            setMessages(mapThreadMessages(fallback));
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+  };
+
+  const persistMessageResolution = async (
+    messageId: string,
+    resolvedActionLabel: string
+  ) => {
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === messageId ? { ...m, resolvedActionLabel } : m
+      )
+    );
+    setThreads((prev) =>
+      prev.map((t) => ({
+        ...t,
+        messages: t.messages.map((m) =>
+          m.id === messageId
+            ? { ...m, meta: { ...m.meta, resolvedActionLabel } }
+            : m
+        ),
+      }))
+    );
+    if (
+      messageId === "welcome" ||
+      messageId.startsWith("u_") ||
+      messageId.startsWith("a_")
+    ) {
+      return;
+    }
+    try {
+      await fetch(`/api/studio/${blockId}/threads${studioQuery}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ messageId, resolvedActionLabel }),
+      });
+    } catch {
+      // non-blocking persistence sync
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -565,8 +759,9 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     const clean = promptText.trim();
     if (!clean || loading) return;
 
+    const tempUserId = nextMsgId("u");
     const userMsg: StudioChatMessage = {
-      id: nextMsgId("u"),
+      id: tempUserId,
       role: "user",
       text: clean,
     };
@@ -586,6 +781,7 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
         body: JSON.stringify({
           prompt: clean,
           projectId,
+          threadId: activeThreadId ?? undefined,
           composition,
           history: nextHistory
             .filter((m) => m.id !== "welcome")
@@ -597,6 +793,10 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
         success?: boolean;
         error?: string;
         data?: {
+          threadId?: string;
+          threadTitle?: string;
+          userMessageId?: string;
+          assistantMessageId?: string;
           reply: string;
           composition: StudioComposition;
           operations: CopilotOperationBadge[];
@@ -621,28 +821,93 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
         return;
       }
 
-      const affectedIds = json.data.operations.flatMap((op) => op.clipIds);
-      onAiCompositionApplied(json.data.composition, affectedIds);
-      if (json.data.brandboard && onBrandboardUpdated) {
-        onBrandboardUpdated(json.data.brandboard);
+      const payload = json.data;
+      const realUserId = payload.userMessageId || tempUserId;
+      const realAssistantId = payload.assistantMessageId || nextMsgId("a");
+      const resolvedTid = payload.threadId || activeThreadId || "";
+
+      const affectedIds = payload.operations.flatMap((op) => op.clipIds);
+      onAiCompositionApplied(payload.composition, affectedIds);
+      if (payload.brandboard && onBrandboardUpdated) {
+        onBrandboardUpdated(payload.brandboard);
       }
-      if (json.data.mediaState && onMediaLibraryUpdated) {
-        onMediaLibraryUpdated(json.data.mediaState);
+      if (payload.mediaState && onMediaLibraryUpdated) {
+        onMediaLibraryUpdated(payload.mediaState);
       }
 
+      const assistantMsg: StudioChatMessage = {
+        id: realAssistantId,
+        role: "assistant",
+        text: payload.reply,
+        operations: payload.operations,
+        cullingProposal: payload.cullingProposal ?? null,
+        trashProposal: payload.trashProposal ?? null,
+        trendBrief: payload.trendBrief ?? null,
+        grillProposal: payload.grillProposal ?? null,
+      };
+
       setMessages((prev) => [
-        ...prev,
-        {
-          id: nextMsgId("a"),
-          role: "assistant",
-          text: json.data!.reply,
-          operations: json.data!.operations,
-          cullingProposal: json.data!.cullingProposal ?? null,
-          trashProposal: json.data!.trashProposal ?? null,
-          trendBrief: json.data!.trendBrief ?? null,
-          grillProposal: json.data!.grillProposal ?? null,
-        },
+        ...prev.map((m) => (m.id === tempUserId ? { ...m, id: realUserId } : m)),
+        assistantMsg,
       ]);
+
+      if (resolvedTid) {
+        setActiveThreadId(resolvedTid);
+        const nowIso = new Date().toISOString();
+        setThreads((prev) => {
+          const exists = prev.some((t) => t.id === resolvedTid);
+          const appendedMsgs = [
+            {
+              id: realUserId,
+              threadId: resolvedTid,
+              role: "user" as const,
+              text: clean,
+              meta: {},
+              createdAt: nowIso,
+            },
+            {
+              id: realAssistantId,
+              threadId: resolvedTid,
+              role: "assistant" as const,
+              text: payload.reply,
+              meta: {
+                operations: payload.operations,
+                cullingProposal: payload.cullingProposal ?? null,
+                trashProposal: payload.trashProposal ?? null,
+                trendBrief: payload.trendBrief ?? null,
+                grillProposal: payload.grillProposal ?? null,
+              },
+              createdAt: nowIso,
+            },
+          ];
+          if (!exists) {
+            return [
+              {
+                id: resolvedTid,
+                contentBlockId: blockId,
+                videoProjectId: projectId || null,
+                title: payload.threadTitle || "Principal",
+                isDefault: true,
+                createdBy: "Yoider",
+                messages: appendedMsgs,
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              ...prev,
+            ];
+          }
+          return prev.map((t) =>
+            t.id === resolvedTid
+              ? {
+                  ...t,
+                  title: payload.threadTitle || t.title,
+                  updatedAt: nowIso,
+                  messages: [...t.messages, ...appendedMsgs],
+                }
+              : t
+          );
+        });
+      }
     } catch (err) {
       const isTimeout = err instanceof DOMException && err.name === "AbortError";
       setMessages((prev) => [
@@ -666,15 +931,9 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     proposal: GrillSceneProposal,
     edited: { script: string; visual: string; chosenOption?: string }
   ) => {
-    setMessages((prev) =>
-      prev.map((m) =>
-        m.id === msgId
-          ? {
-              ...m,
-              resolvedActionLabel: `Escena ${proposal.sceneIndex}/${proposal.totalScenes} aprobada hacia pista S1.`,
-            }
-          : m
-      )
+    void persistMessageResolution(
+      msgId,
+      `Escena ${proposal.sceneIndex}/${proposal.totalScenes} aprobada hacia pista S1.`
     );
 
     const isLast = proposal.sceneIndex >= proposal.totalScenes;
@@ -709,15 +968,9 @@ Ejecuta add_script_block en S1 con estos datos exactos${
     try {
       await onTrashAssets(assetIds);
       setConfirmingMsgId(null);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === msgId
-            ? {
-                ...m,
-                resolvedActionLabel: `${assetIds.length} foto(s) enviadas a la Papelera (recuperables 7 días).`,
-              }
-            : m
-        )
+      await persistMessageResolution(
+        msgId,
+        `${assetIds.length} foto(s) enviadas a la Papelera (recuperables 7 días).`
       );
     } finally {
       setBusyCardMsgId(null);
@@ -733,15 +986,9 @@ Ejecuta add_script_block en S1 con estos datos exactos${
       const targetName =
         folders.find((f) => f.id === targetId)?.name ?? "subcarpeta";
       setConfirmingMsgId(null);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === msgId
-            ? {
-                ...m,
-                resolvedActionLabel: `${assetIds.length} foto(s) movidas a "${targetName}".`,
-              }
-            : m
-        )
+      await persistMessageResolution(
+        msgId,
+        `${assetIds.length} foto(s) movidas a "${targetName}".`
       );
     } finally {
       setBusyCardMsgId(null);
@@ -769,6 +1016,92 @@ Ejecuta add_script_block en S1 con estos datos exactos${
             Deshacer
           </button>
         )}
+      </div>
+
+      {/* Persistent Project Thread + Micro-chats Bar */}
+      <div className="px-2.5 py-1.5 bg-[#161220] border-b border-[#4a454d]/70 flex items-center gap-1.5 shrink-0">
+        {renamingThread ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleRenameThread();
+            }}
+            className="flex-1 min-w-0 flex items-center gap-1"
+          >
+            <input
+              type="text"
+              autoFocus
+              value={renameDraft}
+              onChange={(e) => setRenameDraft(e.target.value)}
+              onBlur={() => void handleRenameThread()}
+              className="flex-1 min-w-0 bg-[#100d15] border border-[#d7bdec] rounded-[4px] px-1.5 py-0.5 stitch-data-mono text-[11px] text-[#e7e0ec] outline-none"
+            />
+          </form>
+        ) : (
+          <select
+            aria-label="Hilo o micro-chat activo"
+            disabled={loadingThreads || loading}
+            value={activeThreadId ?? ""}
+            onChange={(e) => handleSelectThread(e.target.value)}
+            className="flex-1 min-w-0 bg-[#100d15] border border-[#4a454d] focus:border-[#d7bdec] rounded-[4px] px-2 py-1 stitch-data-mono text-[11px] text-[#e7e0ec] outline-none cursor-pointer"
+          >
+            {threads.length === 0 ? (
+              <option value="">Principal (cargando...)</option>
+            ) : (
+              threads.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.isDefault ? `★ ${t.title}` : `↳ ${t.title}`} (
+                  {t.messages.length})
+                </option>
+              ))
+            )}
+          </select>
+        )}
+
+        <button
+          type="button"
+          disabled={loading || loadingThreads}
+          onClick={() => void handleCreateMicroChat()}
+          title="Nuevo micro-chat para una tarea específica"
+          className="px-2 py-1 rounded-[4px] bg-[#1b082d] hover:bg-[#2c1545] border border-[#d7bdec]/55 text-[#d7bdec] stitch-label-micro uppercase inline-flex items-center gap-0.5 cursor-pointer disabled:opacity-45 shrink-0"
+        >
+          <span className="material-symbols-outlined text-[13px]">add</span>
+          <span>Micro</span>
+        </button>
+
+        {activeThreadId && !renamingThread && (
+          <button
+            type="button"
+            onClick={() => {
+              const cur = threads.find((t) => t.id === activeThreadId);
+              if (cur) {
+                setRenameDraft(cur.title);
+                setRenamingThread(true);
+              }
+            }}
+            title="Renombrar hilo"
+            className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#2c2832] border border-[#4a454d] text-[#ccc4ce] hover:text-[#d7bdec] cursor-pointer shrink-0"
+          >
+            <span className="material-symbols-outlined text-[13px] block">
+              edit
+            </span>
+          </button>
+        )}
+
+        {activeThreadId &&
+          threads.find((t) => t.id === activeThreadId && !t.isDefault) && (
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleDeleteMicroChat(activeThreadId)}
+              title="Eliminar este micro-chat"
+              className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#93000a]/40 border border-[#4a454d] text-[#ccc4ce] hover:text-[#ffb4ab] cursor-pointer shrink-0"
+            >
+              <span className="material-symbols-outlined text-[13px] block">
+                delete
+              </span>
+            </button>
+          )}
       </div>
 
       {/* Quick Chips + Limpiar Button */}

@@ -464,6 +464,82 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
     [composition, commitComposition]
   );
 
+  const handleDropAssetAtTime = useCallback(
+    (assetId: string, trackId: "V1" | "O1" | "A1", startSec: number) => {
+      if (!composition || !data) return;
+      const asset = data.block.assets.find((a) => a.id === assetId);
+      if (!asset) return;
+      const isVideo = asset.mediaKind === "VIDEO";
+      const res = applyStudioOperation(composition, {
+        type: "add_clip_to_track",
+        assetId: asset.id,
+        label: asset.fileName,
+        kind:
+          trackId === "O1"
+            ? "image"
+            : trackId === "A1"
+              ? "audio"
+              : isVideo
+                ? "video"
+                : "image",
+        trackId,
+        startSec,
+        durationSec: isVideo && trackId === "V1" ? 4.5 : 3,
+      });
+      commitComposition(res.composition, res.affectedClipIds);
+      setIsPlaying(false);
+      setCurrentTime(startSec);
+    },
+    [composition, data, commitComposition]
+  );
+
+  const handleDropAssetToStage = useCallback(
+    (assetId: string, asOverlay: boolean) => {
+      if (!data) return;
+      const asset = data.block.assets.find((a) => a.id === assetId);
+      if (!asset) return;
+      handleAddAssetToTrack(asset, asOverlay ? "O1" : "V1");
+    },
+    [data, handleAddAssetToTrack]
+  );
+
+  const handleUploadFilesFromDrop = useCallback(
+    async (files: FileList, folderId: string | null) => {
+      if (!data) return;
+      const list = Array.from(files).filter((f) => f.size > 0);
+      if (list.length === 0) return;
+
+      const endpoint = shareToken
+        ? `/api/share/${encodeURIComponent(shareToken)}`
+        : `/api/clients/${data.block.clientId}/content-blocks/${blockId}/assets`;
+
+      for (const file of list) {
+        const fd = new FormData();
+        fd.append("files", file);
+        if (folderId) fd.append("folderId", folderId);
+        if (shareToken) {
+          fd.append("blockId", blockId);
+        } else {
+          fd.append("uploadedBy", "Studio");
+        }
+        const res = await fetch(endpoint, { method: "POST", body: fd });
+        if (!res.ok) {
+          throw new Error(`No se pudo subir ${file.name}`);
+        }
+      }
+
+      const refreshRes = await fetch(`/api/studio/${blockId}${studioQuery}`);
+      const refreshJson = (await refreshRes.json()) as {
+        success?: boolean;
+        data?: StudioLoadPayload;
+      };
+      if (refreshRes.ok && refreshJson.success && refreshJson.data) {
+        setData(refreshJson.data);
+      }
+    },
+    [data, blockId, shareToken, studioQuery]
+  );
+
   const applyMediaState = useCallback((nextState: MediaStatePayload) => {
     setData((prev) =>
       prev
@@ -915,6 +991,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
           onTrashAssets={handleTrashAssets}
           onRestoreAssets={handleRestoreAssets}
           onEmptyTrash={handleEmptyTrash}
+          onUploadFiles={handleUploadFilesFromDrop}
         />
 
         {/* Interactive Left Resize Handle (Desktop) */}
@@ -1005,6 +1082,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
               onUpdateTextContent={handleUpdateTextContent}
               onDuplicateClip={handleDuplicateClip}
               onDeleteClip={handleDeleteClip}
+              onDropAssetToStage={handleDropAssetToStage}
               onApplyCodeComposition={(nextComp) =>
                 commitComposition(nextComp)
               }
@@ -1078,6 +1156,7 @@ export const StudioWorkspace: React.FC<StudioWorkspaceProps> = ({
                 commitComposition(res.composition);
               }}
               onDeleteClip={handleDeleteClip}
+              onDropAssetAtTime={handleDropAssetAtTime}
             />
           </div>
 

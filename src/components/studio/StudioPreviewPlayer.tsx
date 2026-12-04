@@ -31,6 +31,7 @@ interface StudioPreviewPlayerProps {
   onUpdateTextContent: (clipId: string, text: string) => void;
   onDuplicateClip?: (clipId: string) => void;
   onDeleteClip?: (clipId: string) => void;
+  onDropAssetToStage?: (assetId: string, asOverlay: boolean) => void;
   onTogglePlay: () => void;
   onSeek: (sec: number) => void;
   onApplyCodeComposition: (next: StudioComposition) => void;
@@ -79,6 +80,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   onUpdateTextContent,
   onDuplicateClip,
   onDeleteClip,
+  onDropAssetToStage,
   onTogglePlay,
   onSeek,
   onApplyCodeComposition,
@@ -103,6 +105,7 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   const [snapCenterY, setSnapCenterY] = useState(false);
   const [editingTextId, setEditingTextId] = useState<string | null>(null);
   const [inlineTextDraft, setInlineTextDraft] = useState("");
+  const [stageDragActive, setStageDragActive] = useState(false);
 
   const v1Track = composition.tracks.find((t) => t.id === "V1");
   const o1Track = composition.tracks.find((t) => t.id === "O1");
@@ -521,12 +524,45 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
           {/* Aspect Ratio Interactive Canvas Stage */}
           <div
             data-studio-stage="true"
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("text/chron0v4-asset")) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = "copy";
+              setStageDragActive(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setStageDragActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              const assetId = e.dataTransfer.getData("text/chron0v4-asset");
+              if (!assetId) return;
+              e.preventDefault();
+              e.stopPropagation();
+              setStageDragActive(false);
+              onDropAssetToStage?.(assetId, e.shiftKey);
+            }}
             onClick={(e) => {
               e.stopPropagation();
               onSelectClip(activeBaseClip?.id ?? null);
             }}
-            className={`${aspectBoxClass} relative rounded-[10px] bg-[#100d15] border border-[#4a454d] shadow-[0_0_40px_rgba(27,8,45,0.45)] overflow-hidden flex items-center justify-center`}
+            className={`${aspectBoxClass} relative rounded-[10px] bg-[#100d15] border shadow-[0_0_40px_rgba(27,8,45,0.45)] overflow-hidden flex items-center justify-center transition-colors ${
+              stageDragActive
+                ? "border-[#d7bdec] ring-2 ring-[#d7bdec]/65"
+                : "border-[#4a454d]"
+            }`}
           >
+            {stageDragActive && (
+              <div className="absolute inset-0 z-50 bg-[#1b082d]/80 backdrop-blur-[1px] flex flex-col items-center justify-center gap-1.5 pointer-events-none p-4 text-center">
+                <span className="material-symbols-outlined text-[28px] text-[#d7bdec]">
+                  add_to_queue
+                </span>
+                <span className="stitch-label-micro uppercase text-[#e7e0ec]">
+                  Soltar para añadir a V1 (Shift = Capa O1)
+                </span>
+              </div>
+            )}
             {/* Base Clip V1 (Movable / Scalable / Rotatable on Stage) */}
             {activeBaseClip && activeBaseClip.assetId ? (
               (() => {

@@ -607,6 +607,7 @@ model ContentBlock {
   assets        ContentAsset[]
   videoProjects VideoProject[]
   deliverables  ClientDeliverable[]
+  chatThreads   StudioChatThread[]
   createdAt     DateTime            @default(now())
   updatedAt     DateTime            @updatedAt
 
@@ -668,12 +669,42 @@ model VideoProject {
   fps               Int          @default(30)
   compositionJson   String       @db.Text
   lastExportAssetId String?
-  createdBy         String       @default("Yoider")
-  createdAt         DateTime     @default(now())
-  updatedAt         DateTime     @updatedAt
+  createdBy         String             @default("Yoider")
+  chatThreads       StudioChatThread[]
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
 
   @@index([contentBlockId])
   @@index([clientId])
+}
+
+model StudioChatThread {
+  id             String              @id @default(uuid())
+  contentBlockId String
+  contentBlock   ContentBlock        @relation(fields: [contentBlockId], references: [id], onDelete: Cascade)
+  videoProjectId String?
+  videoProject   VideoProject?       @relation(fields: [videoProjectId], references: [id], onDelete: SetNull)
+  title          String              @default("Principal")
+  isDefault      Boolean             @default(false)
+  createdBy      String              @default("Yoider")
+  messages       StudioChatMessage[]
+  createdAt      DateTime            @default(now())
+  updatedAt      DateTime            @updatedAt
+
+  @@index([contentBlockId, updatedAt])
+  @@index([videoProjectId, updatedAt])
+}
+
+model StudioChatMessage {
+  id        String           @id @default(uuid())
+  threadId  String
+  thread    StudioChatThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  role      String
+  text      String           @db.Text
+  metaJson  String?          @db.Text
+  createdAt DateTime         @default(now())
+
+  @@index([threadId, createdAt])
 }
 
 model ClientBrandboard {

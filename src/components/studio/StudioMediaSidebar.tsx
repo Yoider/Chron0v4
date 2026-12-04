@@ -27,6 +27,7 @@ interface StudioMediaSidebarProps {
   onTrashAssets: (assetIds: string[]) => Promise<void>;
   onRestoreAssets: (assetIds: string[]) => Promise<void>;
   onEmptyTrash: (assetIds?: string[]) => Promise<void>;
+  onUploadFiles?: (files: FileList, folderId: string | null) => Promise<void>;
 }
 
 interface IdeFileRowProps {
@@ -128,13 +129,14 @@ const IdeFileRow = memo(function IdeFileRow({
       draggable
       onDragStart={(e) => {
         e.dataTransfer.setData("text/chron0v4-asset", asset.id);
+        e.dataTransfer.effectAllowed = "copyMove";
       }}
-      style={{ contentVisibility: "auto", containIntrinsicSize: "30px" }}
-      className="group relative flex items-center gap-1.5 py-1 px-1.5 rounded-[4px] hover:bg-[#2c2832]/80 border border-transparent hover:border-[#4a454d]/70 transition-colors"
+      style={{ contentVisibility: "auto", containIntrinsicSize: "24px" }}
+      className="group relative flex items-center gap-1.5 py-[2px] px-1 min-h-[24px] rounded-[3px] hover:bg-[#261c3d]/70 border border-transparent hover:border-[#d7bdec]/30 transition-colors cursor-grab active:cursor-grabbing"
     >
-      <div className="w-[22px] h-[22px] rounded-[3px] overflow-hidden bg-[#07050c] shrink-0 flex items-center justify-center relative">
+      <div className="w-4 h-4 rounded-[2px] overflow-hidden bg-[#07050c] border border-[#4a454d]/70 shrink-0 flex items-center justify-center relative">
         {isVideo && posterFailed ? (
-          <span className="material-symbols-outlined text-[14px] text-[#d7bdec] ms-fill">
+          <span className="material-symbols-outlined text-[11px] text-[#d7bdec] ms-fill">
             movie
           </span>
         ) : (
@@ -151,25 +153,29 @@ const IdeFileRow = memo(function IdeFileRow({
       </div>
 
       <span
-        className="stitch-data-mono text-[#e7e0ec] truncate flex-1 min-w-0"
-        title={`${asset.fileName} · Arrastra hacia una carpeta para mover`}
+        className="font-mono text-[11.5px] leading-tight text-[#e7e0ec] truncate flex-1 min-w-0"
+        title={`${asset.fileName} · Arrastra al timeline/canvas para añadir, o sobre una carpeta para mover`}
       >
         {asset.fileName}
       </span>
 
-      {isVideo && (
-        <span className="px-1 rounded-[2px] bg-[#1b082d] text-[8px] font-mono text-[#d7bdec] shrink-0">
-          MP4
-        </span>
-      )}
+      <span
+        className={`px-1 rounded-[2px] text-[8px] font-mono shrink-0 group-hover:hidden ${
+          isVideo
+            ? "bg-[#1b082d] text-[#d7bdec] border border-[#d7bdec]/35"
+            : "bg-[#142029] text-[#7dd3fc]/85 border border-[#38bdf8]/25"
+        }`}
+      >
+        {isVideo ? "MP4" : "IMG"}
+      </span>
 
       {/* Quick IDE Hover Actions */}
-      <div className="flex items-center gap-0.5 shrink-0 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity">
+      <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
         <button
           type="button"
           title="Añadir a pista V1"
           onClick={() => onAdd(asset, "V1")}
-          className="px-1 py-0.5 rounded-[3px] bg-[#1b082d] border border-[#4a454d] text-[#d7bdec] stitch-label-micro cursor-pointer hover:brightness-110"
+          className="px-1 py-0 rounded-[2px] bg-[#1b082d] border border-[#d7bdec]/45 text-[#d7bdec] text-[9px] font-mono leading-[14px] cursor-pointer hover:brightness-110"
         >
           +V1
         </button>
@@ -178,7 +184,7 @@ const IdeFileRow = memo(function IdeFileRow({
             type="button"
             title="Añadir como capa O1"
             onClick={() => onAdd(asset, "O1")}
-            className="px-1 py-0.5 rounded-[3px] bg-[#261c3d] border border-[#4a454d] text-[#d2c1d6] stitch-label-micro cursor-pointer"
+            className="px-1 py-0 rounded-[2px] bg-[#261c3d] border border-[#4a454d] text-[#d2c1d6] text-[9px] font-mono leading-[14px] cursor-pointer"
           >
             +C
           </button>
@@ -190,9 +196,9 @@ const IdeFileRow = memo(function IdeFileRow({
             e.stopPropagation();
             setShowMoveMenu((s) => !s);
           }}
-          className="p-0.5 rounded-[3px] text-[#ccc4ce] hover:text-[#d7bdec] cursor-pointer"
+          className="p-0.5 rounded-[2px] text-[#ccc4ce] hover:text-[#d7bdec] cursor-pointer"
         >
-          <span className="material-symbols-outlined text-[13px] block">
+          <span className="material-symbols-outlined text-[12px] block">
             drive_file_move
           </span>
         </button>
@@ -272,6 +278,7 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
   onTrashAssets,
   onRestoreAssets,
   onEmptyTrash,
+  onUploadFiles,
 }: StudioMediaSidebarProps) {
   const [mediaQuery, setMediaQuery] = useState("");
   const [viewMode, setViewMode] = useState<"tree" | "grid">("tree");
@@ -282,6 +289,8 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
   const [dragTargetId, setDragTargetId] = useState<string | "__root__" | null>(
     null
   );
+  const [uploadingFiles, setUploadingFiles] = useState(false);
+  const [fileDropActive, setFileDropActive] = useState(false);
   const [creatingFolder, setCreatingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState("");
   const [renamingFolderId, setRenamingFolderId] = useState<string | null>(null);
@@ -379,15 +388,34 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
     setExpandedMap((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
+  const handleExternalFilesUpload = async (
+    files: FileList | null,
+    targetFolderId: string | null
+  ) => {
+    if (!files || files.length === 0 || !onUploadFiles || uploadingFiles) return;
+    setUploadingFiles(true);
+    try {
+      await onUploadFiles(files, targetFolderId);
+    } finally {
+      setUploadingFiles(false);
+    }
+  };
+
   const handleFolderDrop = (
     e: React.DragEvent,
     targetFolderId: string | null
   ) => {
     e.preventDefault();
+    e.stopPropagation();
     setDragTargetId(null);
+    setFileDropActive(false);
     const assetId = e.dataTransfer.getData("text/chron0v4-asset");
     if (assetId) {
       void onMoveAssets([assetId], targetFolderId);
+      return;
+    }
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void handleExternalFilesUpload(e.dataTransfer.files, targetFolderId);
     }
   };
 
@@ -429,7 +457,13 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
         : branchFiles.slice(0, 40);
 
     return (
-      <div className={depth > 0 ? "pl-2.5 ml-2 border-l border-[#4a454d]/55 space-y-0.5" : "space-y-0.5"}>
+      <div
+        className={
+          depth > 0
+            ? "ml-2.5 pl-2 border-l border-[#4a454d]/55 space-y-[1px]"
+            : "space-y-[1px]"
+        }
+      >
         {childFolders.map((folder) => {
           const isExpanded = Boolean(expandedMap[folder.id]);
           const isSelected = effectiveSelectedFolderId === folder.id;
@@ -457,11 +491,11 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                     onKeyDown={(e) => {
                       if (e.key === "Escape") setRenamingFolderId(null);
                     }}
-                    className="flex-1 min-w-0 bg-[#100d15] border border-[#d7bdec]/60 rounded-[4px] px-1.5 py-0.5 stitch-data-mono text-[#e7e0ec] outline-none"
+                    className="flex-1 min-w-0 bg-[#100d15] border border-[#d7bdec]/60 rounded-[3px] px-1.5 py-0.5 font-mono text-[11px] text-[#e7e0ec] outline-none"
                   />
                   <button
                     type="submit"
-                    className="px-1.5 py-0.5 rounded bg-[#d7bdec] text-[#3b284e] stitch-label-micro cursor-pointer"
+                    className="px-1.5 py-0.5 rounded bg-[#d7bdec] text-[#3b284e] text-[9px] font-mono uppercase cursor-pointer"
                   >
                     OK
                   </button>
@@ -470,18 +504,19 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setDragTargetId(folder.id);
                   }}
                   onDragLeave={() => {
                     if (dragTargetId === folder.id) setDragTargetId(null);
                   }}
                   onDrop={(e) => handleFolderDrop(e, folder.id)}
-                  className={`group flex items-center justify-between gap-1 py-1 px-1.5 rounded-[4px] border transition-colors ${
+                  className={`group flex items-center justify-between gap-1 py-[2px] px-1 min-h-[24px] rounded-[3px] border transition-colors ${
                     isDragOver
                       ? "bg-[#1b082d] border-[#d7bdec]"
                       : isSelected
-                        ? "bg-[#1b082d]/85 border-[#4a454d] text-[#e7e0ec]"
-                        : "border-transparent hover:bg-[#2c2832] text-[#ccc4ce]"
+                        ? "bg-[#1b082d]/85 border-[#4a454d]/80 text-[#e7e0ec]"
+                        : "border-transparent hover:bg-[#2c2832]/80 text-[#ccc4ce]"
                   }`}
                 >
                   <button
@@ -492,7 +527,7 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                     }}
                     className="flex items-center gap-1 min-w-0 flex-1 text-left cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-[14px] text-[#9c8bb8] shrink-0">
+                    <span className="material-symbols-outlined text-[13px] text-[#9c8bb8] shrink-0">
                       {hasKids
                         ? isExpanded
                           ? "expand_more"
@@ -500,7 +535,7 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                         : "chevron_right"}
                     </span>
                     <span
-                      className={`material-symbols-outlined text-[15px] shrink-0 ${
+                      className={`material-symbols-outlined text-[14px] shrink-0 ${
                         isExpanded || isSelected
                           ? "text-[#d7bdec] ms-fill"
                           : "text-[#d1c5b6]"
@@ -508,7 +543,7 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                     >
                       {isExpanded ? "folder_open" : "folder"}
                     </span>
-                    <span className="stitch-data-mono truncate text-[#e7e0ec]">
+                    <span className="font-mono text-[11.5px] leading-tight truncate text-[#e7e0ec]">
                       {folder.name}
                     </span>
                   </button>
@@ -525,7 +560,7 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                         }}
                         className="p-0.5 text-[#ccc4ce] hover:text-[#d7bdec] cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-[12px] block">
+                        <span className="material-symbols-outlined text-[11px] block">
                           edit
                         </span>
                       </button>
@@ -538,12 +573,12 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                         }}
                         className="p-0.5 text-[#ccc4ce] hover:text-[#ffb4ab] cursor-pointer"
                       >
-                        <span className="material-symbols-outlined text-[12px] block">
+                        <span className="material-symbols-outlined text-[11px] block">
                           delete
                         </span>
                       </button>
                     </div>
-                    <span className="stitch-label-micro text-[#9c8bb8]">
+                    <span className="font-mono text-[10px] text-[#9c8bb8]">
                       {folderFiles.length}
                     </span>
                   </div>
@@ -702,7 +737,42 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
           </div>
 
           {/* Scrollable Explorer Body */}
-          <div className="flex-1 min-h-0 overflow-y-auto p-1.5 space-y-2">
+          <div
+            onDragOver={(e) => {
+              if (!onUploadFiles || !e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              setFileDropActive(true);
+            }}
+            onDragLeave={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setFileDropActive(false);
+              }
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.files || e.dataTransfer.files.length === 0) return;
+              e.preventDefault();
+              setFileDropActive(false);
+              void handleExternalFilesUpload(
+                e.dataTransfer.files,
+                effectiveSelectedFolderId
+              );
+            }}
+            className={`flex-1 min-h-0 overflow-y-auto p-1.5 space-y-1.5 relative transition-colors ${
+              fileDropActive ? "bg-[#1b082d]/40 ring-1 ring-inset ring-[#d7bdec]/70" : ""
+            }`}
+          >
+            {(fileDropActive || uploadingFiles) && (
+              <div className="px-2 py-1 rounded-[4px] bg-[#1b082d] border border-[#d7bdec]/65 stitch-label-micro uppercase text-[#d7bdec] flex items-center justify-center gap-1.5">
+                <span className="material-symbols-outlined text-[13px]">
+                  {uploadingFiles ? "autorenew" : "upload_file"}
+                </span>
+                <span>
+                  {uploadingFiles
+                    ? "Subiendo archivos al bloque..."
+                    : "Soltar archivos para subir aquí"}
+                </span>
+              </div>
+            )}
             {normalizedQuery ? (
               <div className="space-y-1">
                 <p className="px-1 stitch-label-micro uppercase text-[#9c8bb8]">
@@ -801,22 +871,23 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
               </div>
             ) : (
               /* VS Code-Style Hierarchical IDE Tree */
-              <div className="space-y-0.5">
+              <div className="space-y-[1px]">
                 <div
                   onDragOver={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     setDragTargetId("__root__");
                   }}
                   onDragLeave={() => {
                     if (dragTargetId === "__root__") setDragTargetId(null);
                   }}
                   onDrop={(e) => handleFolderDrop(e, null)}
-                  className={`flex items-center justify-between py-1 px-1.5 rounded-[4px] border transition-colors ${
+                  className={`flex items-center justify-between py-[2px] px-1 min-h-[24px] rounded-[3px] border transition-colors ${
                     dragTargetId === "__root__"
                       ? "bg-[#1b082d] border-[#d7bdec]"
                       : effectiveSelectedFolderId === null
-                        ? "bg-[#1b082d]/85 border-[#4a454d]"
-                        : "border-transparent hover:bg-[#2c2832]"
+                        ? "bg-[#1b082d]/85 border-[#4a454d]/80"
+                        : "border-transparent hover:bg-[#2c2832]/80"
                   }`}
                 >
                   <button
@@ -827,22 +898,22 @@ export const StudioMediaSidebar = memo(function StudioMediaSidebar({
                     }}
                     className="flex items-center gap-1 min-w-0 flex-1 text-left cursor-pointer"
                   >
-                    <span className="material-symbols-outlined text-[14px] text-[#9c8bb8]">
+                    <span className="material-symbols-outlined text-[13px] text-[#9c8bb8]">
                       {expandedMap.__root__ ? "expand_more" : "chevron_right"}
                     </span>
-                    <span className="material-symbols-outlined text-[15px] text-[#d7bdec] ms-fill">
+                    <span className="material-symbols-outlined text-[14px] text-[#d7bdec] ms-fill">
                       folder_special
                     </span>
-                    <span className="stitch-data-mono text-[#e7e0ec] truncate font-semibold">
+                    <span className="font-mono text-[11.5px] leading-tight text-[#e7e0ec] truncate font-semibold">
                       Raíz del bloque
                     </span>
                   </button>
-                  <span className="stitch-label-micro text-[#9c8bb8]">
+                  <span className="font-mono text-[10px] text-[#9c8bb8]">
                     {assetsByFolder.get(null)?.length ?? 0}
                   </span>
                 </div>
 
-                {expandedMap.__root__ && renderTreeBranch(null, 0)}
+                {expandedMap.__root__ && renderTreeBranch(null, 1)}
               </div>
             )}
 

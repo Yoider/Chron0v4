@@ -27,6 +27,11 @@ interface StudioTimelineProps {
     patch: { startSec?: number; durationSec?: number; trimStartSec?: number }
   ) => void;
   onDeleteClip: (clipId: string) => void;
+  onDropAssetAtTime?: (
+    assetId: string,
+    trackId: "V1" | "O1" | "A1",
+    startSec: number
+  ) => void;
 }
 
 const TRACK_STYLES: Record<
@@ -92,10 +97,15 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
   onToggleTrackMute,
   onUpdateClipTiming,
   onDeleteClip,
+  onDropAssetAtTime,
 }) => {
   const [pxPerSec, setPxPerSec] = useState(52);
   const [dragPreview, setDragPreview] = useState<DragPreviewState | null>(null);
   const [snapGuideSec, setSnapGuideSec] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    trackId: "V1" | "O1" | "A1";
+    sec: number;
+  } | null>(null);
   const trackAreaRef = useRef<HTMLDivElement | null>(null);
 
   const timelineWidth = Math.max(680, Math.ceil((totalDuration + 4) * pxPerSec));
@@ -453,14 +463,77 @@ export const StudioTimeline: React.FC<StudioTimelineProps> = ({
             {/* Track Lanes */}
             {composition.tracks.map((tr) => {
               const st = TRACK_STYLES[tr.id] ?? TRACK_STYLES.V1;
+              const acceptsDrop =
+                tr.id === "V1" || tr.id === "O1" || tr.id === "A1";
+              const isDropLane = dropTarget?.trackId === tr.id;
               return (
                 <div
                   key={tr.id}
                   onPointerDown={handleRulerPointerDown}
-                  className={`flex-1 min-h-[30px] border-b border-[#4a454d]/40 relative ${
+                  onDragOver={(e) => {
+                    if (
+                      !acceptsDrop ||
+                      !e.dataTransfer.types.includes("text/chron0v4-asset")
+                    ) {
+                      return;
+                    }
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "copy";
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const rawSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+                    const snapped = findSnap(
+                      rawSec,
+                      collectSnapTargets("__drop__"),
+                      e.altKey
+                    );
+                    setDropTarget({
+                      trackId: tr.id as "V1" | "O1" | "A1",
+                      sec: snapped.snappedSec,
+                    });
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      if (dropTarget?.trackId === tr.id) setDropTarget(null);
+                    }
+                  }}
+                  onDrop={(e) => {
+                    if (!acceptsDrop) return;
+                    const assetId = e.dataTransfer.getData("text/chron0v4-asset");
+                    if (!assetId) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const rawSec = Math.max(0, (e.clientX - rect.left) / pxPerSec);
+                    const snapped = findSnap(
+                      rawSec,
+                      collectSnapTargets("__drop__"),
+                      e.altKey
+                    );
+                    setDropTarget(null);
+                    onDropAssetAtTime?.(
+                      assetId,
+                      tr.id as "V1" | "O1" | "A1",
+                      snapped.snappedSec
+                    );
+                  }}
+                  className={`flex-1 min-h-[30px] border-b border-[#4a454d]/40 relative transition-colors ${
                     tr.muted ? "opacity-45" : ""
+                  } ${
+                    isDropLane
+                      ? "bg-[#1b082d]/65 ring-1 ring-inset ring-[#d7bdec]/65"
+                      : ""
                   }`}
                 >
+                  {isDropLane && dropTarget && (
+                    <div
+                      style={{ left: `${dropTarget.sec * pxPerSec}px` }}
+                      className="absolute top-0 bottom-0 w-0.5 bg-[#d7bdec] pointer-events-none z-30 shadow-[0_0_8px_#d7bdec]"
+                    >
+                      <span className="absolute -top-0.5 left-1 px-1 py-0 rounded bg-[#d7bdec] text-[#3b284e] text-[9px] font-mono font-bold whitespace-nowrap">
+                        +{dropTarget.sec.toFixed(1)}s
+                      </span>
+                    </div>
+                  )}
                   {tr.clips.map((clip: StudioClip) => {
                     const activePreview =
                       dragPreview && dragPreview.clipId === clip.id
