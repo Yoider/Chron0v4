@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import {
   getCssFilterForClip,
   normalizeStudioComposition,
@@ -85,15 +91,18 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   onSeek,
   onApplyCodeComposition,
 }) => {
-  const mediaSrc = (assetId: string, variant?: "lg") => {
-    const params = new URLSearchParams();
-    if (variant) params.set("thumb", variant);
-    if (shareToken) params.set("shareToken", shareToken);
-    const qs = params.toString();
-    return qs ? `/api/media/${assetId}?${qs}` : `/api/media/${assetId}`;
-  };
+  const mediaSrc = useCallback(
+    (assetId: string, variant?: "lg") => {
+      const params = new URLSearchParams();
+      if (variant) params.set("thumb", variant);
+      if (shareToken) params.set("shareToken", shareToken);
+      const qs = params.toString();
+      return qs ? `/api/media/${assetId}?${qs}` : `/api/media/${assetId}`;
+    },
+    [shareToken]
+  );
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const videoElsRef = useRef<Map<string, HTMLVideoElement>>(new Map());
   const [codeText, setCodeText] = useState("");
   const [codeDirty, setCodeDirty] = useState(false);
   const [codeError, setCodeError] = useState<string | null>(null);
@@ -111,16 +120,60 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
   const o1Track = composition.tracks.find((t) => t.id === "O1");
   const t1Track = composition.tracks.find((t) => t.id === "T1");
 
+  const sortedV1Clips: StudioClip[] = useMemo(() => {
+    if (!v1Track || v1Track.muted) return [];
+    return [...v1Track.clips]
+      .filter((c) => Boolean(c.assetId))
+      .sort((a, b) => a.startSec - b.startSec);
+  }, [v1Track]);
+
   const activeBaseClip: StudioClip | null = useMemo(() => {
-    if (!v1Track || v1Track.muted) return null;
     return (
-      v1Track.clips.find(
+      sortedV1Clips.find(
         (c) =>
           currentTime >= c.startSec &&
           currentTime < c.startSec + c.durationSec
       ) ?? null
     );
-  }, [v1Track, currentTime]);
+  }, [sortedV1Clips, currentTime]);
+
+  // Double/multi-buffer pool: active clip + next 2 upcoming clips + immediate previous clip (max 4)
+  const bufferedV1Clips: StudioClip[] = useMemo(() => {
+    if (sortedV1Clips.length === 0) return [];
+    const pool = new Map<string, StudioClip>();
+
+    if (activeBaseClip) {
+      pool.set(activeBaseClip.id, activeBaseClip);
+      const activeIdx = sortedV1Clips.findIndex(
+        (c) => c.id === activeBaseClip.id
+      );
+      if (activeIdx > 0) {
+        const prev = sortedV1Clips[activeIdx - 1];
+        pool.set(prev.id, prev);
+      }
+      for (
+        let i = activeIdx + 1;
+        i < sortedV1Clips.length && pool.size < 4;
+        i++
+      ) {
+        const upcoming = sortedV1Clips[i];
+        pool.set(upcoming.id, upcoming);
+      }
+    } else {
+      const nextUpcoming = sortedV1Clips.filter(
+        (c) => c.startSec >= currentTime - 0.1
+      );
+      for (const c of nextUpcoming.slice(0, 3)) {
+        pool.set(c.id, c);
+      }
+      if (pool.size === 0 && sortedV1Clips.length > 0) {
+        const last = sortedV1Clips[sortedV1Clips.length - 1];
+        pool.set(last.id, last);
+      }
+    }
+
+    return Array.from(pool.values());
+  }, [sortedV1Clips, activeBaseClip, currentTime]);
 
   const activeOverlays: StudioClip[] = useMemo(() => {
     if (!o1Track || o1Track.muted) return [];
@@ -148,31 +201,88 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
     return null;
   }, [selectedClipId, activeBaseClip, activeOverlays, activeTexts]);
 
-  // Keep HTML5 <video> element synchronized with playhead & clip trim/speed
+  // Pre-decode upcoming lg image thumbnails in browser cache to prevent cut flicker
   useEffect(() => {
-    const vid = videoRef.current;
-    if (!vid || !activeBaseClip || activeBaseClip.kind !== "video") return;
+    const upcomingV1Images = sortedV1Clips
+      .filter(
+        (c) =>
+          c.kind === "image" &&
+          c.assetId &&
+          c.startSec + c.durationSec >= currentTime
+      )
+      .slice(0, 3);
+    const upcomingO1Images = (o1Track?.muted ? [] : o1Track?.clips ?? [])
+      .filter(
+        (c) =>
+          c.kind === "image" &&
+          c.assetId &&
+          c.startSec + c.durationSec >= currentTime
+      )
+      .slice(0, 2);
 
-    const targetClipSec =
-      activeBaseClip.trimStartSec +
-      (currentTime - activeBaseClip.startSec) * activeBaseClip.speed;
+    for (const c of [...upcomingV1Images, ...upcomingO1Images]) {
+      if (!c.assetId) continue;
+      const pre = new window.Image();
+      pre.src = mediaSrc(c.assetId, "lg");
+    }
+  }, [sortedV1Clips, o1Track, currentTime, mediaSrc]);
 
-    if (Math.abs(vid.currentTime - targetClipSec) > 0.35) {
-      try {
-        vid.currentTime = Math.max(0, targetClipSec);
-      } catch {
-        // ignore seek before metadata loaded
+  // Sync active + preloaded <video> elements with Anti-Seek-Loop protection
+  useEffect(() => {
+    const activeId = activeBaseClip?.id ?? null;
+
+    for (const clip of bufferedV1Clips) {
+      if (clip.kind !== "video") continue;
+      const vid = videoElsRef.current.get(clip.id);
+      if (!vid) continue;
+
+      if (clip.id !== activeId) {
+        if (!vid.paused) vid.pause();
+        vid.muted = true;
+        const preTarget = Math.max(0, clip.trimStartSec);
+        if (
+          vid.readyState >= 1 &&
+          !vid.seeking &&
+          Math.abs(vid.currentTime - preTarget) > 0.15
+        ) {
+          try {
+            vid.currentTime = preTarget;
+          } catch {
+            // ignore seek before metadata
+          }
+        }
+        continue;
+      }
+
+      const targetClipSec = Math.max(
+        0,
+        clip.trimStartSec + (currentTime - clip.startSec) * clip.speed
+      );
+
+      vid.playbackRate = clip.speed;
+      vid.volume = clip.volume;
+      vid.muted = Boolean(v1Track?.muted) || clip.volume === 0;
+
+      const seekTolerance = isPlaying ? 0.6 : 0.06;
+      if (
+        vid.readyState >= 2 &&
+        !vid.seeking &&
+        Math.abs(vid.currentTime - targetClipSec) > seekTolerance
+      ) {
+        try {
+          vid.currentTime = targetClipSec;
+        } catch {
+          // ignore seek before ready
+        }
+      }
+
+      if (isPlaying && vid.paused && vid.readyState >= 2) {
+        void vid.play().catch(() => {});
+      } else if (!isPlaying && !vid.paused) {
+        vid.pause();
       }
     }
-    vid.playbackRate = activeBaseClip.speed;
-    vid.volume = activeBaseClip.volume;
-
-    if (isPlaying && vid.paused) {
-      void vid.play().catch(() => {});
-    } else if (!isPlaying && !vid.paused) {
-      vid.pause();
-    }
-  }, [activeBaseClip, currentTime, isPlaying]);
+  }, [bufferedV1Clips, activeBaseClip, v1Track?.muted, currentTime, isPlaying]);
 
   const formattedComposition = useMemo(
     () => JSON.stringify(composition, null, 2),
@@ -563,61 +673,107 @@ export const StudioPreviewPlayer: React.FC<StudioPreviewPlayerProps> = ({
                 </span>
               </div>
             )}
-            {/* Base Clip V1 (Movable / Scalable / Rotatable on Stage) */}
-            {activeBaseClip && activeBaseClip.assetId ? (
-              (() => {
-                const tr = getEffectiveTransform(activeBaseClip);
-                const isSelected = selectedClipId === activeBaseClip.id;
-                const opacity = activeBaseClip.opacity ?? 1;
-                return (
-                  <div
-                    onPointerDown={(e) =>
-                      startStageTransform(e, activeBaseClip, "move")
-                    }
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectClip(activeBaseClip.id);
-                    }}
-                    style={{
-                      left: `${tr.xPercent}%`,
-                      top: `${tr.yPercent}%`,
-                      transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
-                      opacity,
-                    }}
-                    className={`absolute w-full h-full cursor-move ${
-                      isSelected ? "ring-2 ring-inset ring-[#d7bdec]/80" : ""
-                    }`}
-                  >
-                    {activeBaseClip.kind === "video" ? (
-                      <video
-                        ref={videoRef}
-                        key={activeBaseClip.assetId}
-                        src={mediaSrc(activeBaseClip.assetId)}
-                        playsInline
-                        muted={v1Track?.muted || activeBaseClip.volume === 0}
-                        style={{ filter: getCssFilterForClip(activeBaseClip) }}
-                        className="w-full h-full object-cover pointer-events-none"
-                      />
-                    ) : (
-                      // eslint-disable-next-line @next/next/no-img-element
-                      <img
-                        src={mediaSrc(activeBaseClip.assetId, "lg")}
-                        alt={activeBaseClip.label}
-                        draggable={false}
-                        style={{ filter: getCssFilterForClip(activeBaseClip) }}
-                        className="w-full h-full object-cover pointer-events-none"
-                      />
-                    )}
-                    {isSelected && (
-                      <div className="absolute inset-2 pointer-events-auto border border-dashed border-[#d7bdec]/70">
-                        {renderSelectionChrome(activeBaseClip, true)}
-                      </div>
-                    )}
-                  </div>
-                );
-              })()
-            ) : (
-              <div className="flex flex-col items-center gap-2 text-center px-4">
+            {/* Base Clips V1 Pool (Active + Preloaded Next/Prev Double Buffer) */}
+            {bufferedV1Clips.map((clip) => {
+              if (!clip.assetId) return null;
+              const isActive = activeBaseClip?.id === clip.id;
+              const tr = getEffectiveTransform(clip);
+              const isSelected = isActive && selectedClipId === clip.id;
+              const opacity = isActive ? (clip.opacity ?? 1) : 0;
+
+              return (
+                <div
+                  key={clip.id}
+                  aria-hidden={!isActive}
+                  onPointerDown={
+                    isActive
+                      ? (e) => startStageTransform(e, clip, "move")
+                      : undefined
+                  }
+                  onClick={
+                    isActive
+                      ? (e) => {
+                          e.stopPropagation();
+                          onSelectClip(clip.id);
+                        }
+                      : undefined
+                  }
+                  style={{
+                    left: `${tr.xPercent}%`,
+                    top: `${tr.yPercent}%`,
+                    transform: `translate(-50%, -50%) scale(${tr.scale}) rotate(${tr.rotationDeg}deg)`,
+                    opacity,
+                    zIndex: isActive ? 2 : 1,
+                  }}
+                  className={`absolute w-full h-full ${
+                    isActive ? "cursor-move" : "pointer-events-none"
+                  } ${isSelected ? "ring-2 ring-inset ring-[#d7bdec]/80" : ""}`}
+                >
+                  {clip.kind === "video" ? (
+                    <video
+                      ref={(el) => {
+                        if (el) videoElsRef.current.set(clip.id, el);
+                        else videoElsRef.current.delete(clip.id);
+                      }}
+                      src={mediaSrc(clip.assetId)}
+                      poster={mediaSrc(clip.assetId, "lg")}
+                      preload="auto"
+                      playsInline
+                      muted={
+                        !isActive ||
+                        Boolean(v1Track?.muted) ||
+                        clip.volume === 0
+                      }
+                      onLoadedMetadata={(e) => {
+                        const vid = e.currentTarget;
+                        const targetSec = isActive
+                          ? Math.max(
+                              0,
+                              clip.trimStartSec +
+                                (currentTime - clip.startSec) * clip.speed
+                            )
+                          : Math.max(0, clip.trimStartSec);
+                        if (Math.abs(vid.currentTime - targetSec) > 0.1) {
+                          try {
+                            vid.currentTime = targetSec;
+                          } catch {
+                            // ignore
+                          }
+                        }
+                      }}
+                      onCanPlay={(e) => {
+                        if (!isActive || !isPlaying) return;
+                        const vid = e.currentTarget;
+                        if (vid.paused) {
+                          void vid.play().catch(() => {});
+                        }
+                      }}
+                      style={{ filter: getCssFilterForClip(clip) }}
+                      className="w-full h-full object-cover pointer-events-none"
+                    />
+                  ) : (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      src={mediaSrc(clip.assetId, "lg")}
+                      alt={clip.label}
+                      draggable={false}
+                      loading="eager"
+                      decoding="sync"
+                      style={{ filter: getCssFilterForClip(clip) }}
+                      className="w-full h-full object-cover pointer-events-none"
+                    />
+                  )}
+                  {isSelected && (
+                    <div className="absolute inset-2 pointer-events-auto border border-dashed border-[#d7bdec]/70">
+                      {renderSelectionChrome(clip, true)}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {(!activeBaseClip || !activeBaseClip.assetId) && (
+              <div className="relative z-10 flex flex-col items-center gap-2 text-center px-4">
                 <span className="material-symbols-outlined text-[32px] text-[#d2c1d6]/60">
                   movie
                 </span>
