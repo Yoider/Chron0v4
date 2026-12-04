@@ -45,6 +45,10 @@ const createThreadSchema = z.object({
 const patchThreadSchema = z.union([
   z.object({
     threadId: z.string().min(1),
+    action: z.literal("clear"),
+  }),
+  z.object({
+    threadId: z.string().min(1),
     title: z.string().trim().min(1).max(80),
   }),
   z.object({
@@ -244,9 +248,24 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
         );
       }
 
+      if ("action" in body && body.action === "clear") {
+        await prisma.studioChatMessage.deleteMany({
+          where: { threadId: thread.id },
+        });
+        const cleared = await prisma.studioChatThread.update({
+          where: { id: thread.id },
+          data: { updatedAt: new Date() },
+          include: { messages: { orderBy: { createdAt: "asc" } } },
+        });
+        return NextResponse.json({
+          success: true,
+          data: serializeThread(cleared),
+        });
+      }
+
       const updated = await prisma.studioChatThread.update({
         where: { id: thread.id },
-        data: { title: body.title },
+        data: { title: "title" in body ? body.title : thread.title },
         include: { messages: { orderBy: { createdAt: "asc" } } },
       });
 

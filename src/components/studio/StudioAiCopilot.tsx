@@ -436,6 +436,8 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
   const [loadingThreads, setLoadingThreads] = useState(true);
   const [renamingThread, setRenamingThread] = useState(false);
   const [renameDraft, setRenameDraft] = useState("");
+  const [confirmClearThread, setConfirmClearThread] = useState(false);
+  const [clearingThread, setClearingThread] = useState(false);
   const [messages, setMessages] = useState<StudioChatMessage[]>([
     {
       id: "welcome",
@@ -537,6 +539,33 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     setMessages(mapThreadMessages(found));
     setConfirmingMsgId(null);
     setRenamingThread(false);
+    setConfirmClearThread(false);
+  };
+
+  const handleClearCurrentThread = async () => {
+    if (!activeThreadId || clearingThread || loading) return;
+    setClearingThread(true);
+    try {
+      const res = await fetch(`/api/studio/${blockId}/threads${studioQuery}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ threadId: activeThreadId, action: "clear" }),
+      });
+      const json = (await res.json()) as {
+        success?: boolean;
+        data?: StudioChatThreadDto;
+      };
+      if (res.ok && json.success && json.data) {
+        setThreads((prev) =>
+          prev.map((t) => (t.id === activeThreadId ? json.data! : t))
+        );
+        setMessages(mapThreadMessages(json.data));
+        setConfirmingMsgId(null);
+        setConfirmClearThread(false);
+      }
+    } finally {
+      setClearingThread(false);
+    }
   };
 
   const handleCreateMicroChat = async () => {
@@ -1172,6 +1201,7 @@ Ejecuta add_script_block en S1 con estos datos exactos${
               if (cur) {
                 setRenameDraft(cur.title);
                 setRenamingThread(true);
+                setConfirmClearThread(false);
               }
             }}
             title="Renombrar hilo"
@@ -1183,11 +1213,30 @@ Ejecuta add_script_block en S1 con estos datos exactos${
           </button>
         )}
 
+        {activeThreadId && (
+          <button
+            type="button"
+            disabled={
+              loading ||
+              clearingThread ||
+              (threads.find((t) => t.id === activeThreadId)?.messages.length ??
+                0) === 0
+            }
+            onClick={() => setConfirmClearThread((v) => !v)}
+            title="Vaciar mensajes de este chat (conserva tus medios, timeline y referencias)"
+            className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#93000a]/30 border border-[#4a454d] text-[#ccc4ce] hover:text-[#ffb4ab] cursor-pointer disabled:opacity-35 shrink-0"
+          >
+            <span className="material-symbols-outlined text-[13px] block">
+              delete_sweep
+            </span>
+          </button>
+        )}
+
         {activeThreadId &&
           threads.find((t) => t.id === activeThreadId && !t.isDefault) && (
             <button
               type="button"
-              disabled={loading}
+              disabled={loading || clearingThread}
               onClick={() => void handleDeleteMicroChat(activeThreadId)}
               title="Eliminar este micro-chat"
               className="p-1 rounded-[4px] bg-[#211e27] hover:bg-[#93000a]/40 border border-[#4a454d] text-[#ccc4ce] hover:text-[#ffb4ab] cursor-pointer shrink-0"
@@ -1198,6 +1247,33 @@ Ejecuta add_script_block en S1 con estos datos exactos${
             </button>
           )}
       </div>
+
+      {confirmClearThread && (
+        <div className="px-2.5 py-2 bg-[#231018] border-b border-[#ffb4ab]/45 flex items-center justify-between gap-2 shrink-0">
+          <p className="stitch-body-sm text-[#ffb4ab] leading-snug flex-1 min-w-0">
+            ¿Vaciar mensajes de este chat? Tus archivos, referencias y timeline
+            no se tocarán.
+          </p>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              disabled={clearingThread}
+              onClick={() => void handleClearCurrentThread()}
+              className="px-2 py-1 rounded-[4px] bg-[#ffb4ab] text-[#3b0b0c] stitch-label-micro uppercase cursor-pointer disabled:opacity-50"
+            >
+              {clearingThread ? "..." : "Vaciar"}
+            </button>
+            <button
+              type="button"
+              disabled={clearingThread}
+              onClick={() => setConfirmClearThread(false)}
+              className="px-2 py-1 rounded-[4px] bg-[#211e27] border border-[#4a454d] text-[#ccc4ce] stitch-label-micro uppercase cursor-pointer"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Quick Chips + Limpiar Button */}
       <div className="px-2.5 py-2 border-b border-[#4a454d]/60 flex flex-wrap gap-1.5 bg-[#15121a] shrink-0">
