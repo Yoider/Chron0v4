@@ -47,7 +47,7 @@ function defaultBrandboardForClient(clientId: string): StudioBrandboardDto {
     tertiaryColor: "#d1c5b6",
     fontFamily: "Silkscreen",
     captionStyleJson: JSON.stringify({ preset: "dark-fantasy-lilac" }),
-    defaultFilter: "dark-fantasy",
+    defaultFilter: "none",
     pacingPreset: "reels-fast",
     watermarkAssetId: null,
     stylePrompt:

@@ -96,7 +96,7 @@ export const studioBrandStyleSchema = z.object({
   tertiaryColor: z.string().default("#d1c5b6"),
   fontFamily: z.string().default("Silkscreen"),
   captionPreset: captionPresetSchema.default("dark-fantasy-lilac"),
-  defaultFilter: studioFilterSchema.default("dark-fantasy"),
+  defaultFilter: studioFilterSchema.default("none"),
   brightness: z.number().min(0.5).max(1.5).default(1),
   contrast: z.number().min(0.5).max(1.6).default(1.06),
   saturation: z.number().min(0).max(2).default(0.95),
@@ -181,7 +181,7 @@ export function createDefaultComposition(
   brandboard?: Partial<StudioBrandboardDto> | null
 ): StudioComposition {
   const defaultFilterSafe = studioFilterSchema.safeParse(
-    brandboard?.defaultFilter ?? "dark-fantasy"
+    brandboard?.defaultFilter ?? "none"
   );
   const captionPreset = parseCaptionPresetFromBrandboard(
     brandboard?.captionStyleJson
@@ -204,7 +204,7 @@ export function createDefaultComposition(
       trimStartSec: 0,
       speed: 1,
       volume: 1,
-      filter: defaultFilterSafe.success ? defaultFilterSafe.data : "dark-fantasy",
+      filter: defaultFilterSafe.success ? defaultFilterSafe.data : "none",
       brightness: 1,
       contrast: 1.04,
       saturation: 0.96,
@@ -231,7 +231,7 @@ export function createDefaultComposition(
       captionPreset,
       defaultFilter: defaultFilterSafe.success
         ? defaultFilterSafe.data
-        : "dark-fantasy",
+        : "none",
       brightness: 1,
       contrast: 1.06,
       saturation: 0.95,
@@ -280,9 +280,9 @@ export function getCssFilterForClip(clip: StudioClip): string {
   switch (clip.filter) {
     case "dark-fantasy":
       b *= 0.94;
-      c *= 1.15;
-      s *= 0.85;
-      parts.push("sepia(0.12)", "hue-rotate(250deg)");
+      c *= 1.14;
+      s *= 0.88;
+      parts.push("sepia(0.08)");
       break;
     case "cinematic-warm":
       c *= 1.1;

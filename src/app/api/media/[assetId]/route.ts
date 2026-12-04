@@ -1,5 +1,5 @@
 import fs from "node:fs";
-import { Readable } from "node:stream";
+import type { Readable } from "node:stream";
 import { NextRequest, NextResponse, connection } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth/requireAuth";
@@ -17,6 +17,85 @@ import type { MediaKind } from "@/types";
 
 interface RouteContext {
   params: Promise<{ assetId: string }>;
+}
+
+function nodeStreamToSafeWebStream(
+  nodeStream: Readable,
+  signal?: AbortSignal
+): ReadableStream<Uint8Array> {
+  let closed = false;
+  let onAbort: (() => void) | null = null;
+
+  const cleanup = () => {
+    if (onAbort && signal) {
+      signal.removeEventListener("abort", onAbort);
+      onAbort = null;
+    }
+  };
+
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const safeClose = () => {
+        if (closed) return;
+        closed = true;
+        cleanup();
+        try {
+          controller.close();
+        } catch {
+          // Stream controller already closed by client abort
+        }
+      };
+
+      const safeError = (err: unknown) => {
+        if (closed) return;
+        closed = true;
+        cleanup();
+        try {
+          controller.error(err);
+        } catch {
+          // Stream controller already closed
+        }
+      };
+
+      nodeStream.on("data", (chunk: Buffer | Uint8Array | string) => {
+        if (closed) return;
+        try {
+          const bytes =
+            typeof chunk === "string"
+              ? new TextEncoder().encode(chunk)
+              : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+          controller.enqueue(bytes);
+        } catch {
+          closed = true;
+          cleanup();
+          nodeStream.destroy();
+        }
+      });
+
+      nodeStream.on("end", safeClose);
+      nodeStream.on("close", safeClose);
+      nodeStream.on("error", safeError);
+
+      if (signal) {
+        if (signal.aborted) {
+          closed = true;
+          nodeStream.destroy();
+          return;
+        }
+        onAbort = () => {
+          closed = true;
+          cleanup();
+          nodeStream.destroy();
+        };
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    },
+    cancel() {
+      closed = true;
+      cleanup();
+      nodeStream.destroy();
+    },
+  });
 }
 
 export async function GET(req: NextRequest, context: RouteContext) {
@@ -70,9 +149,10 @@ export async function GET(req: NextRequest, context: RouteContext) {
 
       if (thumbPath) {
         const thumbStat = await fs.promises.stat(thumbPath);
-        const thumbWebStream = Readable.toWeb(
-          fs.createReadStream(thumbPath)
-        ) as ReadableStream;
+        const thumbWebStream = nodeStreamToSafeWebStream(
+          fs.createReadStream(thumbPath),
+          req.signal
+        );
         return new Response(thumbWebStream, {
           status: 200,
           headers: {
@@ -92,7 +172,7 @@ export async function GET(req: NextRequest, context: RouteContext) {
     }
 
     const stream = await openMediaStream(asset.storagePath, req.headers.get("range"));
-    const webStream = Readable.toWeb(stream.nodeStream) as ReadableStream;
+    const webStream = nodeStreamToSafeWebStream(stream.nodeStream, req.signal);
 
     const headers = new Headers();
     headers.set("Content-Type", asset.mimeType || "application/octet-stream");

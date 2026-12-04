@@ -85,9 +85,30 @@ const GEMINI_MULTIMODAL_MODELS = [
   "gemini-2.5-flash",
   "gemini-2.0-flash",
   "gemini-flash-latest",
-  "gemini-3.5-flash",
-  "gemini-3.5-flash-lite",
 ];
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timeout (${ms}ms) en ${label}`)),
+      ms
+    );
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 function extractJsonObject(rawText: string): Record<string, unknown> | null {
   const cleaned = rawText
@@ -454,10 +475,16 @@ Genera entre 6 y 8 traits cubriendo recortes ("cuts"), tipografía ("typography"
 
     for (const model of GEMINI_MULTIMODAL_MODELS) {
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [{ role: "user", parts }],
-        });
+        const is25 = model.startsWith("gemini-2.5");
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: [{ role: "user", parts }],
+            config: is25 ? { thinkingConfig: { thinkingBudget: 0 } } : undefined,
+          }),
+          30_000,
+          `AnalyzeRef (${model})`
+        );
         const raw = response.text?.trim() ?? "";
         const parsed = extractJsonObject(raw);
         if (parsed) {
@@ -465,7 +492,11 @@ Genera entre 6 y 8 traits cubriendo recortes ("cuts"), tipografía ("typography"
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|400)/i.test(msg)) {
+        if (
+          !/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|400|Timeout)/i.test(
+            msg
+          )
+        ) {
           break;
         }
       }
@@ -523,15 +554,25 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta (todo en esp
   const sources: Array<{ title: string; url: string }> = [];
 
   const tryGenerate = async (useSearchGrounding: boolean) => {
-    for (const model of GEMINI_MULTIMODAL_MODELS) {
+    const models = useSearchGrounding
+      ? GEMINI_MULTIMODAL_MODELS.slice(0, 2)
+      : GEMINI_MULTIMODAL_MODELS.slice(0, 1);
+
+    for (const model of models) {
       try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [{ role: "user", parts: [{ text: prompt }] }],
-          config: useSearchGrounding
-            ? { tools: [{ googleSearch: {} }] }
-            : undefined,
-        });
+        const is25 = model.startsWith("gemini-2.5");
+        const response = await withTimeout(
+          ai.models.generateContent({
+            model,
+            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            config: {
+              ...(useSearchGrounding ? { tools: [{ googleSearch: {} }] } : {}),
+              ...(is25 ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+            },
+          }),
+          18_000,
+          `Trends (${model}${useSearchGrounding ? "+search" : ""})`
+        );
 
         const text = response.text?.trim() ?? "";
         const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
@@ -547,7 +588,11 @@ Responde ÚNICAMENTE con un JSON válido con esta estructura exacta (todo en esp
         if (text) return text;
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
-        if (!/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|400)/i.test(msg)) {
+        if (
+          !/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|400|Timeout)/i.test(
+            msg
+          )
+        ) {
           break;
         }
       }

@@ -89,12 +89,34 @@ const requestSchema = z.object({
 });
 
 const STUDIO_MODELS = [
-  "gemini-3.5-flash",
-  "gemini-3.5-flash-lite",
-  "gemini-3.6-flash",
-  "gemini-3.8-flash",
+  "gemini-2.5-flash",
+  "gemini-2.0-flash",
   "gemini-flash-lite-latest",
+  "gemini-flash-latest",
 ];
+
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timeout (${ms}ms) en ${label}`)),
+      ms
+    );
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
+}
 
 const STUDIO_TOOL_DECLARATIONS: FunctionDeclaration[] = [
   {
@@ -671,18 +693,30 @@ ${serializedBlock.assets
       let lastErr: unknown = null;
       for (const model of STUDIO_MODELS) {
         try {
-          return await ai.models.generateContent({
-            model,
-            contents: conv,
-            config: {
-              systemInstruction,
-              tools: [{ functionDeclarations: STUDIO_TOOL_DECLARATIONS }],
-            },
-          });
+          const is25 = model.startsWith("gemini-2.5");
+          return await withTimeout(
+            ai.models.generateContent({
+              model,
+              contents: conv,
+              config: {
+                systemInstruction,
+                tools: [{ functionDeclarations: STUDIO_TOOL_DECLARATIONS }],
+                ...(is25
+                  ? { thinkingConfig: { thinkingBudget: 0 } }
+                  : {}),
+              },
+            }),
+            22_000,
+            `Copilot (${model})`
+          );
         } catch (err) {
           lastErr = err;
           const msg = err instanceof Error ? err.message : String(err);
-          if (!/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED)/i.test(msg)) {
+          if (
+            !/(404|NOT_FOUND|503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|Timeout)/i.test(
+              msg
+            )
+          ) {
             throw err;
           }
         }

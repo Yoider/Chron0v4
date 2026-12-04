@@ -575,10 +575,14 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
     setInput("");
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 55_000);
+
     try {
       const res = await fetch(`/api/studio/${blockId}/ai${studioQuery}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           prompt: clean,
           projectId,
@@ -639,16 +643,20 @@ export const StudioAiCopilot: React.FC<StudioAiCopilotProps> = ({
           grillProposal: json.data!.grillProposal ?? null,
         },
       ]);
-    } catch {
+    } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === "AbortError";
       setMessages((prev) => [
         ...prev,
         {
           id: nextMsgId("err"),
           role: "assistant",
-          text: "Error de red al contactar con el Copiloto IA.",
+          text: isTimeout
+            ? "La consulta superó el tiempo límite (55 s). Reintenta o prueba una instrucción más corta."
+            : "Error de red al contactar con el Copiloto IA.",
         },
       ]);
     } finally {
+      clearTimeout(timeoutId);
       setLoading(false);
     }
   };
